@@ -174,7 +174,7 @@ Rules.particlesLite = {
 Rules.vfxMisc = {
 	fn = function(i)
 		if i:IsA("Explosion") or i:IsA("ForceField") then return { Visible = false } end
-		if i:IsA("Highlight") then return { Enabled = false } end
+		if i:IsA("Highlight") and string.sub(i.Name, 1, 6) ~= "HubFX_" then return { Enabled = false } end
 	end,
 }
 
@@ -1742,7 +1742,7 @@ end
 --=====================================================================
 --  5. NỘI DUNG CÁC TAB
 --=====================================================================
-local NoPreset = { auto = true, rainbow = true, lockTime = true, fovOn = true, fpsOverlay = true, autoSave = true, safeMode = true, gameAuto = true }
+local NoPreset = { auto = true, rainbow = true, lockTime = true, fovOn = true, fpsOverlay = true, autoSave = true, safeMode = true, gameAuto = true, selfHighlight = true }
 
 -- Các mục bị khoá khi bật Chế độ an toàn: chỉ những gì CHỈNH SỬA vật thể / nhân vật của game.
 -- Ánh sáng, hậu kỳ, bầu trời, mức đồ họa Roblox và FOV không đụng tới vật thể của game nên vẫn dùng được.
@@ -1935,6 +1935,44 @@ local function refreshGameInfo()
 	end
 end
 
+-- ---------- Viền sáng nhân vật của bạn ----------
+-- Highlight chỉ gắn lên nhân vật của chính bạn (AlwaysOnTop nên thấy xuyên tường). Không hiển thị gì về người khác.
+local SelfHl = { on = false, fill = 0.7, obj = nil }
+
+local function selfHlPaint()
+	local h = SelfHl.obj
+	if h then
+		h.FillColor = Theme.accent
+		h.OutlineColor = Theme.accent
+		h.FillTransparency = SelfHl.fill
+	end
+end
+
+local function selfHlSync()
+	local ch = lp.Character
+	local h = SelfHl.obj
+	if not SelfHl.on or not ch then
+		if h then h:Destroy() end
+		SelfHl.obj = nil
+		return
+	end
+	if not h or h.Parent ~= ch then
+		if h then h:Destroy() end
+		h = Instance.new("Highlight")
+		h.Name = "HubFX_Self"
+		h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		h.OutlineTransparency = 0
+		h.Parent = ch
+		SelfHl.obj = h
+	end
+	selfHlPaint()
+end
+
+lp.CharacterAdded:Connect(function()
+	if SelfHl.on then task.defer(selfHlSync) end
+end)
+onAccent(selfHlPaint)
+
 -- ---------- Hiệu năng ----------
 do
 	local p = Pages.perf
@@ -2089,6 +2127,13 @@ do
 			Config.dof = v
 			fx("DOF", "DepthOfFieldEffect", { FarIntensity = 0.12, NearIntensity = 0, FocusDistance = 80, InFocusRadius = 70 }, v)
 		end)
+
+	c = section(p, L("Nhân vật của bạn", "Your character"), L("Chỉ nhân vật của bạn", "Your character only"))
+	toggle(c, "selfHighlight", L("Viền sáng xuyên tường", "See-through-walls outline"),
+		L("Thấy mình giữa đám đông, kể cả khi bị che; theo màu chủ đạo", "Spot yourself in a crowd, even behind walls; follows the accent color"),
+		function(v) SelfHl.on = v; selfHlSync() end)
+	slider(c, "selfFill", L("Độ trong của màu nền", "Fill transparency"), 0, 1, 0.05, SelfHl.fill, "%.2f",
+		function(v) SelfHl.fill = v; selfHlSync() end)
 end
 
 -- ---------- Bầu trời ----------
