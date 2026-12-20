@@ -247,7 +247,7 @@ local Config = {
 	bloom = false, color = false, sunrays = false, dof = false,
 	saturation = 0.15, contrast = 0.08,
 	safeMode = false,
-	gameAuto = true, profiled = {},
+	gameAuto = true, profiled = {}, profileCard = true,
 }
 
 local function setQuality(level)
@@ -824,10 +824,10 @@ do
 	local function collect()
 		local data = {
 			v = 3, lang = Lang, autoSave = SaveSystem.autoSave, gameAuto = Config.gameAuto,
-			profiled = Config.profiled, toggles = {}, sliders = {},
+			profiled = Config.profiled, profileCard = Config.profileCard, toggles = {}, sliders = {},
 		}
 		for k, c in Controls do
-			if c.kind == "toggle" and k ~= "autoSave" and k ~= "gameAuto" then
+			if c.kind == "toggle" and k ~= "autoSave" and k ~= "gameAuto" and k ~= "profileCard" then
 				data.toggles[k] = c.get()
 			elseif c.kind == "slider" and Touched[k] then
 				data.sliders[k] = c.get()
@@ -908,6 +908,11 @@ do
 			if data.gameAuto ~= nil and Controls.gameAuto then
 				Config.gameAuto = data.gameAuto and true or false
 				Controls.gameAuto.set(Config.gameAuto, true)
+			end
+			if data.profileCard ~= nil and Controls.profileCard then
+				Config.profileCard = data.profileCard and true or false
+				Controls.profileCard.set(Config.profileCard, true)
+				if UI.profile then UI.profile.Visible = Config.profileCard end
 			end
 			if type(data.profiled) == "table" then
 				for k, v in data.profiled do
@@ -1795,6 +1800,53 @@ do
 		end
 	end
 
+	-- ===== Thẻ hồ sơ nhân vật (góc màn hình, kéo được) =====
+	local pcard = new("Frame", {
+		Name = "ProfileCard", AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -12, 1, -12),
+		Size = UDim2.fromOffset(224, 64), BackgroundColor3 = Theme.bg, BackgroundTransparency = 0.15,
+		BorderSizePixel = 0, Visible = Config.profileCard,
+	}, Gui)
+	corner(pcard, 10)
+	stroke(pcard, Theme.line)
+	UI.profile = pcard
+	draggable(pcard, pcard)
+	local avatar = new("ImageLabel", {
+		BackgroundColor3 = Theme.card, BorderSizePixel = 0, Image = "",
+		Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(48, 48),
+	}, pcard)
+	corner(avatar, 24)
+	local avStroke = stroke(avatar, Theme.accent, 2)
+	onAccent(function() avStroke.Color = Theme.accent end)
+	new("TextLabel", {
+		BackgroundTransparency = 1, Font = Fonts.bold, TextSize = 14, TextColor3 = Theme.text, Text = lp.DisplayName,
+		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+		Position = UDim2.fromOffset(66, 8), Size = UDim2.fromOffset(150, 18),
+	}, pcard)
+	new("TextLabel", {
+		BackgroundTransparency = 1, Font = Fonts.reg, TextSize = 12, TextColor3 = Theme.sub, Text = "@" .. lp.Name,
+		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+		Position = UDim2.fromOffset(66, 26), Size = UDim2.fromOffset(150, 16),
+	}, pcard)
+	local ageLbl = new("TextLabel", {
+		BackgroundTransparency = 1, Font = Fonts.reg, TextSize = 11, TextColor3 = Theme.sub, Text = "",
+		TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(66, 43), Size = UDim2.fromOffset(150, 14),
+	}, pcard)
+	onLang(function()
+		ageLbl.Text = string.format(tr(L("Tài khoản %d ngày", "Account age: %d days")), math.floor(lp.AccountAge))
+	end)
+	task.spawn(function()
+		for _ = 1, 5 do
+			local ok, img, ready = pcall(function()
+				return Players:GetUserThumbnailAsync(lp.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+			end)
+			if ok and img then
+				avatar.Image = img
+				if ready then return end
+			end
+			task.wait(2)
+		end
+	end)
+
 	local function setOpen(v)
 		Root.Visible = v
 		Launcher.Visible = not v
@@ -1819,7 +1871,7 @@ end
 --=====================================================================
 --  5. NỘI DUNG CÁC TAB
 --=====================================================================
-local NoPreset = { auto = true, rainbow = true, lockTime = true, fovOn = true, fpsOverlay = true, autoSave = true, safeMode = true, gameAuto = true, selfHighlight = true }
+local NoPreset = { auto = true, rainbow = true, lockTime = true, fovOn = true, fpsOverlay = true, autoSave = true, safeMode = true, gameAuto = true, selfHighlight = true, profileCard = true }
 
 -- Các mục bị khoá khi bật Chế độ an toàn: chỉ những gì CHỈNH SỬA vật thể / nhân vật của game.
 -- Ánh sáng, hậu kỳ, bầu trời, mức đồ họa Roblox và FOV không đụng tới vật thể của game nên vẫn dùng được.
@@ -2350,6 +2402,10 @@ do
 	toggle(c, "fpsOverlay", L("Bảng thông số", "Stats overlay"),
 		L("FPS, frame time, ping, RAM và biểu đồ · phím F3", "FPS, frame time, ping, RAM and graph · F3 key"),
 		function(v) UI.overlay.Visible = v end)
+	toggle(c, "profileCard", L("Thẻ hồ sơ nhân vật", "Character profile card"),
+		L("Ảnh đại diện, tên và tuổi tài khoản ở góc phải dưới", "Avatar, name and account age in the bottom-right corner"),
+		function(v) Config.profileCard = v; UI.profile.Visible = v end)
+	Controls.profileCard.set(Config.profileCard, true)
 
 	c = section(p, L("Cấu hình", "Configuration"))
 	toggle(c, "autoSave", L("Tự động lưu", "Auto save"),
