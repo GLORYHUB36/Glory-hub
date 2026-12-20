@@ -6,6 +6,9 @@
       • Your own game / Game của bạn: LocalScript trong StarterPlayer > StarterPlayerScripts.
       • Or run with an executor / Hoặc chạy bằng executor.
     KEYS / PHÍM TẮT: RightShift = show or hide the menu / ẩn hoặc hiện menu.
+                     F3 = show or hide the performance HUD / ẩn hoặc hiện HUD hiệu năng.
+    GAME PROFILES / PROFILE THEO GAME (tab Hiệu năng): auto-detects the game by PlaceId (or name)
+      and loads a tuned profile on your first visit / tự nhận diện game và nạp profile riêng ở lần vào đầu tiên.
     LANGUAGE / NGÔN NGỮ: VI | EN (đổi trong menu, được lưu cùng cấu hình).
     SAFE MODE / CHẾ ĐỘ AN TOÀN (tab Hiệu năng): locks optimizations that edit the game's
       objects and characters / khoá các tối ưu chỉnh sửa vật thể và nhân vật của game.
@@ -210,6 +213,7 @@ local Config = {
 	bloom = false, color = false, sunrays = false, dof = false,
 	saturation = 0.15, contrast = 0.08,
 	safeMode = false,
+	gameAuto = true, profiled = {},
 }
 
 local function setQuality(level)
@@ -729,6 +733,7 @@ local Theme = {
 	danger = Color3.fromRGB(232, 98, 98),
 }
 Theme.default = Theme.accent
+local COL_OK, COL_MID, COL_BAD = Color3.fromRGB(74, 222, 128), Color3.fromRGB(250, 204, 21), Color3.fromRGB(248, 113, 113)
 
 -- Đổi font ở đây nếu máy bạn hiển thị tiếng Việt chưa đẹp (ví dụ SourceSans / SourceSansSemibold / SourceSansBold)
 local Fonts = { reg = Enum.Font.BuilderSans, med = Enum.Font.BuilderSansMedium, bold = Enum.Font.BuilderSansBold }
@@ -783,9 +788,12 @@ do
 	SaveSystem.canSave = ((fsWrite and fsRead and fsIsFile) ~= nil)
 
 	local function collect()
-		local data = { v = 2, lang = Lang, autoSave = SaveSystem.autoSave, toggles = {}, sliders = {} }
+		local data = {
+			v = 3, lang = Lang, autoSave = SaveSystem.autoSave, gameAuto = Config.gameAuto,
+			profiled = Config.profiled, toggles = {}, sliders = {},
+		}
 		for k, c in Controls do
-			if c.kind == "toggle" and k ~= "autoSave" then
+			if c.kind == "toggle" and k ~= "autoSave" and k ~= "gameAuto" then
 				data.toggles[k] = c.get()
 			elseif c.kind == "slider" and Touched[k] then
 				data.sliders[k] = c.get()
@@ -862,6 +870,15 @@ do
 			if data.autoSave ~= nil and Controls.autoSave then
 				SaveSystem.autoSave = data.autoSave and true or false
 				Controls.autoSave.set(SaveSystem.autoSave, true)
+			end
+			if data.gameAuto ~= nil and Controls.gameAuto then
+				Config.gameAuto = data.gameAuto and true or false
+				Controls.gameAuto.set(Config.gameAuto, true)
+			end
+			if type(data.profiled) == "table" then
+				for k, v in data.profiled do
+					if v == true then Config.profiled[k] = true end
+				end
 			end
 		end)
 		loading = false
@@ -1529,17 +1546,143 @@ do
 	onAccent(function() ls.Color = Theme.accent end)
 	buildLogo(Launcher, 2, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
 
-	UI.overlay = new("Frame", {
+	-- ===== HUD hiệu năng (phím F3): FPS thực, frame time, ping, RAM, biểu đồ và so sánh với mốc =====
+	local Hud = { baseline = nil }
+	UI.hud = Hud
+	local HUD_KEY = Enum.KeyCode.F3
+	local BARS, TICK, KEEP = 48, 0.25, 20
+	local ftBuf, ftIdx = table.create(BARS, 0), 1
+	local hist = { fps = {}, ft = {}, mem = {} }
+	local hAcc, hFrames, hDtSum, gAcc, hTicks = 0, 0, 0, 0, 0
+	local hPing, hMem = 0, 0
+
+	local panel = new("Frame", {
 		Name = "Overlay", AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 12, 1, -12),
-		Size = UDim2.fromOffset(236, 26), BackgroundColor3 = Theme.bg, BackgroundTransparency = 0.2,
+		Size = UDim2.fromOffset(300, 98), BackgroundColor3 = Theme.bg, BackgroundTransparency = 0.15,
 		BorderSizePixel = 0, Visible = false,
 	}, Gui)
-	corner(UI.overlay, 8)
-	stroke(UI.overlay, Theme.line)
-	UI.overlayLbl = new("TextLabel", {
-		BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Font = Fonts.med, TextSize = 13,
-		TextColor3 = Theme.text, Text = "",
-	}, UI.overlay)
+	corner(panel, 10)
+	stroke(panel, Theme.line)
+	UI.overlay = panel
+	draggable(panel, panel)
+
+	local cells = {}
+	for i, d in { { "fps", "FPS" }, { "ft", "FRAME (ms)" }, { "ping", "PING (ms)" }, { "mem", "RAM (MB)" } } do
+		local x = 10 + (i - 1) * 70
+		new("TextLabel", {
+			BackgroundTransparency = 1, Font = Fonts.med, TextSize = 11, TextColor3 = Theme.sub, Text = d[2],
+			TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(x, 7), Size = UDim2.fromOffset(70, 12),
+		}, panel)
+		cells[d[1]] = new("TextLabel", {
+			BackgroundTransparency = 1, Font = Fonts.bold, TextSize = 19, TextColor3 = Theme.text, Text = "-",
+			TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(x, 19), Size = UDim2.fromOffset(70, 24),
+		}, panel)
+	end
+
+	local graph = new("Frame", {
+		BackgroundColor3 = Theme.card, BorderSizePixel = 0, ClipsDescendants = true,
+		Position = UDim2.fromOffset(10, 47), Size = UDim2.fromOffset(280, 28),
+	}, panel)
+	corner(graph, 5)
+	local bars = {}
+	for i = 1, BARS do
+		bars[i] = new("Frame", {
+			AnchorPoint = Vector2.new(0, 1), Position = UDim2.new((i - 1) / BARS, 0, 1, 0),
+			Size = UDim2.new(1 / BARS, -1, 0.06, 0), BackgroundColor3 = COL_OK, BorderSizePixel = 0,
+		}, graph)
+	end
+	-- vạch 16.7 ms (60 FPS) nằm giữa biểu đồ; đỉnh biểu đồ = 33.3 ms (30 FPS)
+	new("Frame", {
+		Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(1, 0, 0, 1), ZIndex = 2, BorderSizePixel = 0,
+		BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.75,
+	}, graph)
+	UI.overlayDelta = new("TextLabel", {
+		BackgroundTransparency = 1, Font = Fonts.med, TextSize = 12, TextColor3 = Theme.sub, Text = "",
+		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+		Position = UDim2.fromOffset(10, 79), Size = UDim2.fromOffset(280, 14),
+	}, panel)
+
+	local function push(t, v)
+		t[#t + 1] = v
+		if #t > KEEP then table.remove(t, 1) end
+	end
+	local function avg(t)
+		local n = #t
+		if n == 0 then return 0 end
+		local s = 0
+		for _, v in t do s += v end
+		return s / n
+	end
+	local function ftColor(v) return v <= 18 and COL_OK or (v <= 33.4 and COL_MID or COL_BAD) end
+
+	-- chữ + màu chênh lệch so với mốc (trung bình ~5 giây gần nhất)
+	function Hud.deltaInfo()
+		local b = Hud.baseline
+		if not b then
+			return tr(L("Chưa có mốc — đặt ở tab Thống kê", "No baseline — set one in the Stats tab")), Theme.sub
+		end
+		local dF, dT, dM = avg(hist.fps) - b.fps, avg(hist.ft) - b.ft, avg(hist.mem) - b.mem
+		local txt = string.format("%s: %+d FPS · %+.1f ms · %+d MB",
+			tr(L("So với mốc", "vs baseline")), math.round(dF), dT, math.round(dM))
+		return txt, (dF >= 1 and COL_OK) or (dF <= -1 and COL_BAD) or Theme.sub
+	end
+
+	function Hud.setBaseline()
+		if #hist.fps < 8 then
+			notify("Glory Hub", L("Đang thu thập số liệu, thử lại sau vài giây", "Still collecting data, try again in a few seconds"), "warn")
+			return
+		end
+		Hud.baseline = { fps = avg(hist.fps), ft = avg(hist.ft), mem = avg(hist.mem) }
+		notify("Glory Hub", tr(L("Đã đặt mốc: ", "Baseline set: "))
+			.. string.format("%d FPS · %.1f ms", math.round(Hud.baseline.fps), Hud.baseline.ft))
+	end
+
+	function Hud.clearBaseline()
+		Hud.baseline = nil
+		notify("Glory Hub", L("Đã xoá mốc", "Baseline cleared"))
+	end
+
+	function Hud.frame(dt)
+		ftBuf[ftIdx] = dt * 1000
+		ftIdx = ftIdx % BARS + 1
+		hAcc += dt; hFrames += 1; hDtSum += dt
+
+		gAcc += dt
+		if gAcc >= 0.1 then
+			gAcc = 0
+			if panel.Visible then
+				for i = 1, BARS do
+					local v = ftBuf[(ftIdx + i - 2) % BARS + 1]
+					bars[i].Size = UDim2.new(1 / BARS, -1, math.clamp(v / 33.3, 0.06, 1), 0)
+					bars[i].BackgroundColor3 = ftColor(v)
+				end
+			end
+		end
+
+		if hAcc < TICK then return end
+		local fpsNow, ftNow = hFrames / hAcc, hDtSum / hFrames * 1000
+		hAcc, hFrames, hDtSum = 0, 0, 0
+		hTicks += 1
+		if hTicks % 4 == 1 then -- ping và RAM đọc mỗi ~1 giây
+			pcall(function() hPing = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) end)
+			pcall(function() hMem = math.floor(Stats:GetTotalMemoryUsageMb()) end)
+		end
+		push(hist.fps, fpsNow); push(hist.ft, ftNow); push(hist.mem, hMem)
+
+		local txt, col = Hud.deltaInfo()
+		if panel.Visible then
+			cells.fps.Text = tostring(math.round(fpsNow))
+			cells.fps.TextColor3 = fpsNow >= 55 and COL_OK or (fpsNow >= 30 and COL_MID or COL_BAD)
+			cells.ft.Text = string.format("%.1f", ftNow)
+			cells.ft.TextColor3 = ftColor(ftNow)
+			cells.ping.Text = tostring(hPing)
+			cells.mem.Text = tostring(hMem)
+			UI.overlayDelta.Text, UI.overlayDelta.TextColor3 = txt, col
+		end
+		if UI.statsDelta then
+			UI.statsDelta.Text, UI.statsDelta.TextColor3 = txt, col
+		end
+	end
 
 	local function setOpen(v)
 		Root.Visible = v
@@ -1553,14 +1696,19 @@ do
 	UI.closeBtn.Activated:Connect(function() setOpen(false) end)
 	draggable(Launcher, Launcher, function() setOpen(true) end)
 	UserInputService.InputBegan:Connect(function(i, gp)
-		if not gp and i.KeyCode == Enum.KeyCode.RightShift then setOpen(not Root.Visible) end
+		if gp then return end
+		if i.KeyCode == Enum.KeyCode.RightShift then
+			setOpen(not Root.Visible)
+		elseif i.KeyCode == HUD_KEY and Controls.fpsOverlay then
+			Controls.fpsOverlay.set(not Controls.fpsOverlay.get())
+		end
 	end)
 end
 
 --=====================================================================
 --  5. NỘI DUNG CÁC TAB
 --=====================================================================
-local NoPreset = { auto = true, rainbow = true, lockTime = true, fovOn = true, fpsOverlay = true, autoSave = true, safeMode = true }
+local NoPreset = { auto = true, rainbow = true, lockTime = true, fovOn = true, fpsOverlay = true, autoSave = true, safeMode = true, gameAuto = true }
 
 -- Các mục bị khoá khi bật Chế độ an toàn: chỉ những gì CHỈNH SỬA vật thể / nhân vật của game.
 -- Ánh sáng, hậu kỳ, bầu trời, mức đồ họa Roblox và FOV không đụng tới vật thể của game nên vẫn dùng được.
@@ -1594,8 +1742,19 @@ local Presets = {
 	pretty = { quality = 10, dist = 1200, on = { "fidelity", "bloom", "color", "sunrays" } },
 	restore = { quality = 0, dist = 600, on = {} },
 }
-local function applyPreset(name)
-	local p = Presets[name]
+
+-- Các thanh trượt mà profile được phép đặt lại; giá trị mặc định được ghi nhận lúc khởi động
+local VAL_KEYS = { "effectDist", "entityDist", "animDist", "nameDistance", "chunkSize", "budget", "margin" }
+local ValDefaults = {}
+local function captureDefaults()
+	for _, k in VAL_KEYS do
+		local c = Controls[k]
+		if c then ValDefaults[k] = c.get() end
+	end
+end
+
+-- Áp dụng một profile: p = { quality, dist, on = {...}, vals = { sliderKey = value } }
+local function applyProfile(p)
 	local set = {}
 	for _, k in p.on do set[k] = true end
 	for k, c in Controls do
@@ -1607,12 +1766,115 @@ local function applyPreset(name)
 	end
 	Controls.quality.set(p.quality)
 	Controls.renderDist.set(p.dist)
+	local vals = p.vals or {}
+	for _, k in VAL_KEYS do
+		local c = Controls[k]
+		local want = vals[k]
+		if want == nil then want = ValDefaults[k] end
+		if c and want ~= nil and c.get() ~= want then c.set(want) end
+	end
+	if vals.fpscap and setfps and Controls.fpscap then Controls.fpscap.set(vals.fpscap) end
+end
+
+local function applyPreset(name)
+	applyProfile(Presets[name])
 	if name == "restore" then
 		osRestore(Lighting, "Brightness"); osRestore(Lighting, "ClockTime")
 		Controls.brightness.set(Lighting.Brightness, true)
 		for k in Touched do Touched[k] = nil end
 		markDirty()
 		notify("Glory Hub", L("Đã khôi phục về mặc định", "Settings restored to default"))
+	end
+end
+
+-- ---------- Profile theo từng game ----------
+-- Nhận diện bằng PlaceId; nếu không khớp thì so tên game (MarketplaceService) với từ khoá.
+-- Profile chỉ đổi phần hiển thị trên máy bạn, không đụng tới âm thanh hay input.
+local MarketplaceService = game:GetService("MarketplaceService")
+local GameProfiles = {
+	bloxfruits = {
+		name = "Blox Fruits",
+		ids = { 2753915549, 4442272183, 7449423635 }, -- Sea 1 / 2 / 3 (chưa kiểm chứng; đã có dự phòng theo tên)
+		keywords = { "blox fruits" },
+		note = L("Giữ hiệu ứng chiêu thức; giảm nước, mây, bóng, hậu kỳ và vật thể ở xa",
+			"Keeps skill effects; trims water, clouds, shadows, post-FX and distant objects"),
+		profile = {
+			quality = 4, dist = 800,
+			on = { "shadows", "fidelity", "postfx", "globalShadows", "envReflect", "water", "terrainDeco",
+				"noClouds", "flatAtmo", "animThrottle", "nameDist", "chunkCull", "entityCull", "fogHide" },
+			vals = { effectDist = 140, entityDist = 400, animDist = 160, nameDistance = 50, budget = 1000 },
+		},
+	},
+	tsb = {
+		name = "The Strongest Battlegrounds",
+		ids = { 10449761463 },
+		keywords = { "strongest battlegrounds" },
+		note = L("Giảm tải GPU để frame time thấp; giữ nhân vật, hiệu ứng chiêu và nhịp đánh, FPS cap 240",
+			"Cuts GPU load for low frame time; keeps characters, move effects and combat rhythm, FPS cap 240"),
+		profile = {
+			quality = 3, dist = 600,
+			on = { "shadows", "fidelity", "postfx", "globalShadows", "envReflect", "water", "terrainDeco", "noClouds", "flatAtmo" },
+			vals = { fpscap = 240 },
+		},
+	},
+	brookhaven = {
+		name = "Brookhaven",
+		ids = { 4924922222 },
+		keywords = { "brookhaven" },
+		note = L("Giảm số lượng vật thể: culling theo chunk, ẩn người chơi xa, đóng băng animation ở xa",
+			"Cuts object load: chunk culling, hides distant players, freezes distant animations"),
+		profile = {
+			quality = 3, dist = 450,
+			on = { "shadows", "fidelity", "textures", "globalShadows", "envReflect", "water", "terrainDeco", "noClouds",
+				"flatAtmo", "animThrottle", "nameDist", "chunkCull", "entityCull", "fogHide", "humanoidTrim", "adaptive" },
+			vals = { effectDist = 110, entityDist = 220, animDist = 100, nameDistance = 30, budget = 1200 },
+		},
+	},
+}
+
+local Detected -- khoá trong GameProfiles, hoặc nil nếu game chưa có profile
+
+local function detectGame()
+	local pid = game.PlaceId
+	if pid == 0 then return nil end
+	for key, g in GameProfiles do
+		if table.find(g.ids, pid) then return key end
+	end
+	local ok, info = pcall(function() return MarketplaceService:GetProductInfo(pid) end)
+	local nm = ok and type(info) == "table" and type(info.Name) == "string" and string.lower(info.Name)
+	if nm then
+		for key, g in GameProfiles do
+			for _, kw in g.keywords do
+				if string.find(nm, kw, 1, true) then return key end
+			end
+		end
+	end
+	return nil
+end
+
+local function loadGameProfile(key)
+	local g = GameProfiles[key]
+	if not g then return end
+	applyProfile(g.profile)
+	notify("Glory Hub", tr(L("Đã nạp profile: ", "Profile loaded: ")) .. g.name)
+	if Config.safeMode then
+		notify("Glory Hub", L("Chế độ an toàn đang khoá một số mục của profile", "Safe mode is locking some profile options"), "warn")
+	end
+end
+
+local detecting = true
+local function refreshGameInfo()
+	if not (UI.gameName and UI.gameNote) then return end
+	local g = Detected and GameProfiles[Detected]
+	if detecting then
+		UI.gameName.Text = tr(L("Đang nhận diện game...", "Detecting game..."))
+		UI.gameNote.Text = ""
+	elseif g then
+		UI.gameName.Text = tr(L("Đang chơi: ", "Detected: ")) .. g.name
+		UI.gameNote.Text = tr(g.note)
+	else
+		UI.gameName.Text = tr(L("Game này chưa có profile riêng", "No dedicated profile for this game"))
+		UI.gameNote.Text = tr(L("Chọn profile của game tương tự bên dưới, hoặc dùng Cân bằng", "Pick a similar game's profile below, or use Balanced"))
 	end
 end
 
@@ -1625,6 +1887,34 @@ do
 	toggle(c, "safeMode", L("Chế độ an toàn", "Safe mode"),
 		L("Khoá các tối ưu chỉnh sửa vật thể và nhân vật của game", "Locks optimizations that edit the game's objects and characters"),
 		function(v) applySafeMode(v) end)
+
+	c = section(p, L("Profile theo game", "Game profile"))
+	local gi = addRow(c, 58)
+	UI.gameName = label(gi, {
+		Text = "", Font = Fonts.med, TextSize = 15, TextTruncate = Enum.TextTruncate.AtEnd,
+		Position = UDim2.fromOffset(16, 10), Size = UDim2.new(1, -32, 0, 20),
+	})
+	UI.gameNote = label(gi, {
+		Text = "", TextSize = 13, TextColor3 = Theme.sub, TextTruncate = Enum.TextTruncate.AtEnd,
+		Position = UDim2.fromOffset(16, 31), Size = UDim2.new(1, -32, 0, 18),
+	})
+	onLang(refreshGameInfo)
+	toggle(c, "gameAuto", L("Tự nhận diện và nạp profile", "Auto-detect and load profile"),
+		L("Chỉ ở lần đầu vào mỗi game; các lần sau giữ chỉnh sửa của bạn", "First visit to each game only; later visits keep your tweaks"),
+		function(v) Config.gameAuto = v end)
+	Controls.gameAuto.set(true, true)
+	buttons(c, {
+		{ text = L("Game này", "This game"), kind = "primary", cb = function()
+			if Detected then
+				loadGameProfile(Detected)
+			else
+				notify("Glory Hub", L("Game này chưa có profile riêng", "No dedicated profile for this game"), "warn")
+			end
+		end },
+		{ text = "Blox Fruits", cb = function() loadGameProfile("bloxfruits") end },
+		{ text = "TSB", cb = function() loadGameProfile("tsb") end },
+		{ text = "Brookhaven", cb = function() loadGameProfile("brookhaven") end },
+	})
 
 	c = section(p, L("Cấu hình nhanh", "Quick presets"))
 	buttons(c, {
@@ -1858,7 +2148,7 @@ do
 		for _, card in UI.cards do card.BackgroundTransparency = v end
 	end)
 	toggle(c, "fpsOverlay", L("Bảng thông số", "Stats overlay"),
-		L("Hiện FPS, ping, RAM ở góc màn hình", "Shows FPS, ping and RAM in the corner"),
+		L("FPS, frame time, ping, RAM và biểu đồ · phím F3", "FPS, frame time, ping, RAM and graph · F3 key"),
 		function(v) UI.overlay.Visible = v end)
 
 	c = section(p, L("Cấu hình", "Configuration"))
@@ -1912,6 +2202,24 @@ do
 	}, r)
 	buttons(c, { { text = L("Đặt lại thấp nhất / cao nhất", "Reset lowest / highest"), cb = function() fpsMin, fpsMax = math.huge, 0 end } })
 
+	c = section(p, L("Đo hiệu quả tối ưu", "Measure optimization impact"))
+	r = addRow(c, 66)
+	UI.statsDelta = new("TextLabel", {
+		BackgroundTransparency = 1, Font = Fonts.med, TextSize = 15, TextColor3 = Theme.sub, Text = "",
+		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+		Position = UDim2.fromOffset(16, 9), Size = UDim2.new(1, -32, 0, 20),
+	}, r)
+	label(r, {
+		Text = L("1) Đặt mốc khi chưa tối ưu  2) Bật tối ưu  3) Đợi khoảng 5 giây rồi đọc chênh lệch",
+			"1) Set a baseline before optimizing  2) Enable optimizations  3) Wait about 5 seconds, then read the difference"),
+		TextSize = 12, TextColor3 = Theme.sub, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top,
+		Position = UDim2.fromOffset(16, 33), Size = UDim2.new(1, -32, 0, 30),
+	})
+	buttons(c, {
+		{ text = L("Đặt mốc", "Set baseline"), cb = function() UI.hud.setBaseline() end, kind = "primary" },
+		{ text = L("Xoá mốc", "Clear baseline"), cb = function() UI.hud.clearBaseline() end },
+	})
+
 	c = section(p, L("Giới thiệu", "About"))
 	r = addRow(c, 82)
 	label(r, {
@@ -1927,9 +2235,9 @@ end
 --  6. VÒNG LẶP CHÍNH
 --=====================================================================
 local acc, frames, hue = 0, 0, 0
-local COL_OK, COL_MID, COL_BAD = Color3.fromRGB(74, 222, 128), Color3.fromRGB(250, 204, 21), Color3.fromRGB(248, 113, 113)
 
 RunService.RenderStepped:Connect(function(dt)
+	UI.hud.frame(dt)
 	acc += dt; frames += 1
 	if acc >= 0.5 then
 		fps = math.floor(frames / acc + 0.5)
@@ -1944,7 +2252,6 @@ RunService.RenderStepped:Connect(function(dt)
 
 		UI.fpsText.Text = fps .. " FPS"
 		UI.fpsDot.BackgroundColor3 = col
-		UI.overlayLbl.Text = string.format("FPS %d  ·  Ping %d ms  ·  RAM %d MB", fps, ping, mem)
 		local T = UI.tiles
 		T.fps.Text = tostring(fps)
 		T.fps.TextColor3 = col
@@ -2004,7 +2311,23 @@ end)
 --  7. KHỞI ĐỘNG
 --=====================================================================
 selectTab(currentTab)
+captureDefaults() -- ghi nhận giá trị mặc định của thanh trượt trước khi tải cấu hình
 SaveSystem.load(true) -- tự tải cấu hình đã lưu (nếu có)
+refreshGameInfo()
+
+-- Nhận diện game, rồi tự nạp profile ở lần vào đầu tiên (mỗi game một lần)
+task.spawn(function()
+	if not game:IsLoaded() then game.Loaded:Wait() end
+	Detected = detectGame()
+	detecting = false
+	refreshGameInfo()
+	if Detected and Config.gameAuto and not Config.profiled[Detected] then
+		Config.profiled[Detected] = true
+		task.wait(2.2) -- chờ splash và menu hiện xong
+		loadGameProfile(Detected)
+		markDirty()
+	end
+end)
 
 task.spawn(function()
 	local Splash = new("Frame", {
