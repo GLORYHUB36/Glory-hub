@@ -1062,9 +1062,12 @@ local function section(page, title, note)
 	}, page)
 	new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, wrap)
 	local head = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 16), LayoutOrder = 1 }, wrap)
+	local hb = new("Frame", { Position = UDim2.fromOffset(2, 2), Size = UDim2.fromOffset(3, 12), BorderSizePixel = 0 }, head)
+	corner(hb, 2)
+	onAccent(function() hb.BackgroundColor3 = Theme.accent end)
 	label(head, {
 		Text = title, Font = Fonts.bold, TextSize = 13, TextColor3 = Theme.sub,
-		Size = UDim2.new(1, 0, 1, 0), Position = UDim2.fromOffset(4, 0),
+		Size = UDim2.new(1, -12, 1, 0), Position = UDim2.fromOffset(12, 0),
 	})
 	if note then
 		label(head, {
@@ -1078,6 +1081,7 @@ local function section(page, title, note)
 	}, wrap)
 	corner(card, 10)
 	stroke(card, Theme.line)
+	new("UIGradient", { Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(212, 212, 224)), Rotation = 90 }, card)
 	new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, card)
 	table.insert(UI.cards, card)
 	return card
@@ -1102,11 +1106,13 @@ local function toggle(card, key, title, desc, cb)
 		Position = UDim2.new(1, -16, 0.5, 0), Size = UDim2.fromOffset(40, 22),
 	}, f)
 	corner(sw, 11)
+	new("UIGradient", { Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(200, 200, 208)), Rotation = 90 }, sw)
 	local knob = new("Frame", {
 		Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(3, 3),
 		BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
 	}, sw)
 	corner(knob, 8)
+	stroke(knob, Color3.new(0, 0, 0), 1, 0.8)
 
 	local state, locked = false, false
 	local function paint(animate)
@@ -1177,7 +1183,13 @@ local function slider(card, key, title, min, max, step, default, fmt, cb)
 		BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
 	}, track)
 	corner(thumb, 7)
-	onAccent(function() fill.BackgroundColor3 = Theme.accent end)
+	local fillGrad = new("UIGradient", {}, fill)
+	local thumbStroke = stroke(thumb, Theme.accent, 2)
+	onAccent(function()
+		fill.BackgroundColor3 = Color3.new(1, 1, 1)
+		fillGrad.Color = ColorSequence.new(Theme.accent:Lerp(Color3.new(0, 0, 0), 0.4), Theme.accent)
+		thumbStroke.Color = Theme.accent
+	end)
 
 	local val = default
 	local function show()
@@ -1229,6 +1241,7 @@ local function buttons(card, defs)
 		corner(b, 8)
 		bind(b, "Text", d.text)
 		if d.kind == "primary" then
+			new("UIGradient", { Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(205, 205, 205)), Rotation = 90 }, b)
 			onAccent(function()
 				b.BackgroundColor3 = Theme.accent
 				b.TextColor3 = onColor(Theme.accent)
@@ -1359,13 +1372,20 @@ do
 end
 
 local TabDefs = {
-	{ id = "perf", text = L("Hiệu năng", "Performance") },
-	{ id = "gfx", text = L("Đồ họa", "Graphics") },
-	{ id = "sky", text = L("Bầu trời", "Sky") },
-	{ id = "motion", text = L("Chuyển động", "Motion") },
-	{ id = "engine", text = L("Engine", "Engine") },
-	{ id = "ui", text = L("Giao diện", "Interface") },
-	{ id = "info", text = L("Thống kê", "Stats") },
+	{ id = "perf", text = L("Hiệu năng", "Performance"),
+		desc = L("Profile theo game, cấu hình nhanh, render và tốc độ khung hình", "Game profiles, quick presets, rendering and frame rate") },
+	{ id = "gfx", text = L("Đồ họa", "Graphics"),
+		desc = L("Ánh sáng, hiệu ứng thẩm mỹ và nhân vật của bạn", "Lighting, visual effects and your character") },
+	{ id = "sky", text = L("Bầu trời", "Sky"),
+		desc = L("Mây, sao, mặt trời và thời gian trong ngày", "Clouds, stars, sun and time of day") },
+	{ id = "motion", text = L("Chuyển động", "Motion"),
+		desc = L("Animation ở xa, bảng tên và camera", "Distant animations, name tags and camera") },
+	{ id = "engine", text = L("Engine", "Engine"),
+		desc = L("Culling theo chunk, nhân vật ở xa và giảm tải logic", "Chunk culling, distant characters and logic load") },
+	{ id = "ui", text = L("Giao diện", "Interface"),
+		desc = L("Ngôn ngữ, màu chủ đạo, bảng thông số và lưu cấu hình", "Language, accent color, stats overlay and saved configuration") },
+	{ id = "info", text = L("Thống kê", "Stats"),
+		desc = L("FPS, ping, bộ nhớ và đo hiệu quả tối ưu", "FPS, ping, memory and optimization impact") },
 }
 local Pages, TabRefs = {}, {}
 local currentTab = "perf"
@@ -1374,16 +1394,24 @@ local baseScale = 1
 local fps, fpsMin, fpsMax = 60, math.huge, 0
 
 local function selectTab(id)
+	local prev = currentTab
 	currentTab = id
 	for tid, r in TabRefs do
 		local on = (tid == id)
 		Pages[tid].Visible = on
+		if on and prev ~= id then
+			Pages[tid].Position = UDim2.fromOffset(0, 12)
+			tween(Pages[tid], 0.2, { Position = UDim2.fromOffset(0, 0) })
+		end
 		r.btn.BackgroundTransparency = on and 0 or 1
 		r.bar.Visible = on
 		r.lbl.TextColor3 = on and Theme.text or Theme.sub
 	end
 	for _, d in TabDefs do
-		if d.id == id then UI.title.Text = tr(d.text) end
+		if d.id == id then
+			UI.title.Text = tr(d.text)
+			UI.subtitle.Text = tr(d.desc)
+		end
 	end
 end
 
@@ -1416,8 +1444,28 @@ do
 		BorderSizePixel = 0, ClipsDescendants = true,
 	}, Root)
 	corner(Main, 12)
-	stroke(Main, Theme.line)
+	local mainStroke = stroke(Main, Color3.new(1, 1, 1), 1.5)
+	local mainStrokeGrad = new("UIGradient", { Rotation = 35 }, mainStroke)
 	UI.main = Main
+
+	-- vầng sáng màu chủ đạo ở phía trên cửa sổ + đường kẻ màu trên cùng
+	local glow = new("Frame", {
+		Size = UDim2.new(1, 0, 0, 150), BorderSizePixel = 0, ZIndex = 0,
+		BackgroundTransparency = 0,
+	}, Main)
+	new("UIGradient", {
+		Rotation = 90,
+		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.84), NumberSequenceKeypoint.new(1, 1) }),
+	}, glow)
+	local topLine = new("Frame", { Size = UDim2.new(1, 0, 0, 2), BorderSizePixel = 0, ZIndex = 5 }, Main)
+	local topLineGrad = new("UIGradient", {}, topLine)
+	onAccent(function()
+		local a = Theme.accent
+		glow.BackgroundColor3 = a
+		topLine.BackgroundColor3 = Color3.new(1, 1, 1)
+		topLineGrad.Color = ColorSequence.new(a, a:Lerp(Color3.new(1, 1, 1), 0.55))
+		mainStrokeGrad.Color = ColorSequence.new(a, Theme.line)
+	end)
 
 	-- thanh bên
 	local Side = new("Frame", { Size = UDim2.new(0, 156, 1, 0), BackgroundColor3 = Theme.side, BorderSizePixel = 0 }, Main)
@@ -1443,6 +1491,10 @@ do
 			BackgroundTransparency = 1, BorderSizePixel = 0, LayoutOrder = idx,
 		}, tabList)
 		corner(btn, 8)
+		new("UIGradient", {
+			Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.78), NumberSequenceKeypoint.new(1, 1) }),
+		}, btn)
+		onAccent(function() btn.BackgroundColor3 = Theme.accent end)
 		local bar = new("Frame", { Size = UDim2.fromOffset(3, 16), Position = UDim2.new(0, 0, 0.5, -8), BorderSizePixel = 0, Visible = false }, btn)
 		corner(bar, 2)
 		onAccent(function() bar.BackgroundColor3 = Theme.accent end)
@@ -1465,13 +1517,38 @@ do
 		AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 12, 1, -30), Size = UDim2.new(1, -24, 0, 28),
 	}, { { id = "vi", text = "VI" }, { id = "en", text = "EN" } }, function() return Lang end, function(id) setLang(id) end)
 
+	-- thẻ game hiện tại (lấp khoảng trống giữa danh sách tab và công tắc ngôn ngữ)
+	local gc = new("Frame", {
+		AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 10, 1, -66), Size = UDim2.new(1, -20, 0, 46),
+		BackgroundColor3 = Theme.card, BorderSizePixel = 0,
+	}, Side)
+	corner(gc, 8)
+	stroke(gc, Theme.line)
+	local gcBar = new("Frame", { Position = UDim2.fromOffset(8, 10), Size = UDim2.fromOffset(3, 26), BorderSizePixel = 0 }, gc)
+	corner(gcBar, 2)
+	onAccent(function() gcBar.BackgroundColor3 = Theme.accent end)
+	label(gc, {
+		Text = L("Game hiện tại", "Current game"), TextSize = 11, TextColor3 = Theme.sub,
+		Position = UDim2.fromOffset(18, 6), Size = UDim2.new(1, -24, 0, 14),
+	})
+	UI.sideGame = new("TextLabel", {
+		BackgroundTransparency = 1, Font = Fonts.bold, TextSize = 13, TextColor3 = Theme.text, Text = "...",
+		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+		Position = UDim2.fromOffset(18, 21), Size = UDim2.new(1, -24, 0, 18),
+	}, gc)
+
 	-- vùng nội dung
 	local Right = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(156, 0), Size = UDim2.new(1, -156, 1, 0) }, Main)
 	local Top = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 56) }, Right)
 	new("Frame", { Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = Theme.line, BorderSizePixel = 0 }, Top)
 	UI.title = new("TextLabel", {
 		BackgroundTransparency = 1, Font = Fonts.bold, TextSize = 20, TextColor3 = Theme.text, Text = "",
-		TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(24, 0), Size = UDim2.new(0.5, 0, 1, 0),
+		TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(24, 9), Size = UDim2.new(0.55, 0, 0, 24),
+	}, Top)
+	UI.subtitle = new("TextLabel", {
+		BackgroundTransparency = 1, Font = Fonts.reg, TextSize = 12, TextColor3 = Theme.sub, Text = "",
+		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+		Position = UDim2.fromOffset(24, 33), Size = UDim2.new(0.55, 0, 0, 14),
 	}, Top)
 
 	local closeBtn = new("TextButton", {
@@ -1923,6 +2000,10 @@ local detecting = true
 local function refreshGameInfo()
 	if not (UI.gameName and UI.gameNote) then return end
 	local g = Detected and GameProfiles[Detected]
+	if UI.sideGame then
+		UI.sideGame.Text = detecting and "..." or (g and g.name or tr(L("Chưa có profile", "No profile")))
+		UI.sideGame.TextColor3 = g and Theme.text or Theme.sub
+	end
 	if detecting then
 		UI.gameName.Text = tr(L("Đang nhận diện game...", "Detecting game..."))
 		UI.gameNote.Text = ""
