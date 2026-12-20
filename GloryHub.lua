@@ -1661,8 +1661,10 @@ do
 	local ls = stroke(Launcher, Theme.accent, 1.5)
 	onAccent(function() ls.Color = Theme.accent end)
 	buildLogo(Launcher, 2, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
+	Launcher.MouseEnter:Connect(function() tween(Launcher, 0.12, { Size = UDim2.fromOffset(52, 52) }) end)
+	Launcher.MouseLeave:Connect(function() tween(Launcher, 0.12, { Size = UDim2.fromOffset(46, 46) }) end)
 
-	-- ===== HUD hiệu năng (phím F3): FPS thực, frame time, ping, RAM, biểu đồ và so sánh với mốc =====
+	-- ===== Dock góc màn hình: hồ sơ nhân vật + HUD hiệu năng (F3) trong cùng một thẻ =====
 	local Hud = { baseline = nil }
 	UI.hud = Hud
 	local HUD_KEY = Enum.KeyCode.F3
@@ -1671,40 +1673,114 @@ do
 	local hist = { fps = {}, ft = {}, mem = {} }
 	local hAcc, hFrames, hDtSum, gAcc, hTicks = 0, 0, 0, 0, 0
 	local hPing, hMem = 0, 0
+	local DOCK_W, PROF_H, MET_H = 300, 60, 112
 
-	local panel = new("Frame", {
-		Name = "Overlay", AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 12, 1, -12),
-		Size = UDim2.fromOffset(300, 98), BackgroundColor3 = Theme.bg, BackgroundTransparency = 0.15,
-		BorderSizePixel = 0, Visible = false,
+	local dock = new("Frame", {
+		Name = "Dock", Position = UDim2.new(0, 12, 0, 88), Size = UDim2.fromOffset(DOCK_W, MET_H),
+		BackgroundColor3 = Theme.bg, BackgroundTransparency = 0.03, BorderSizePixel = 0,
+		ClipsDescendants = true, Visible = false,
 	}, Gui)
-	corner(panel, 10)
-	stroke(panel, Theme.line)
-	UI.overlay = panel
-	draggable(panel, panel)
+	corner(dock, 12)
+	new("UIGradient", { Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(200, 200, 214)), Rotation = 90 }, dock)
+	local dockStroke = stroke(dock, Color3.new(1, 1, 1), 1.5)
+	local dockStrokeGrad = new("UIGradient", { Rotation = 35 }, dockStroke)
+	local dockLine = new("Frame", { Size = UDim2.new(1, 0, 0, 2), BorderSizePixel = 0, ZIndex = 5 }, dock)
+	local dockLineGrad = new("UIGradient", {}, dockLine)
+	local dockDiv = new("Frame", {
+		Position = UDim2.fromOffset(12, PROF_H - 1), Size = UDim2.new(1, -24, 0, 1),
+		BackgroundColor3 = Theme.line, BorderSizePixel = 0, Visible = false,
+	}, dock)
+	onAccent(function()
+		local a = Theme.accent
+		dockLine.BackgroundColor3 = Color3.new(1, 1, 1)
+		dockLineGrad.Color = ColorSequence.new(a, a:Lerp(Color3.new(1, 1, 1), 0.55))
+		dockStrokeGrad.Color = ColorSequence.new(a, Theme.line)
+	end)
+	draggable(dock, dock)
+
+	-- phần hồ sơ nhân vật
+	local profSec = new("Frame", {
+		BackgroundTransparency = 1, Size = UDim2.fromOffset(DOCK_W, PROF_H), Visible = Config.profileCard,
+	}, dock)
+	UI.profile = profSec
+	local avatar = new("ImageLabel", {
+		BackgroundColor3 = Theme.card, BorderSizePixel = 0, Image = "",
+		Position = UDim2.fromOffset(12, 9), Size = UDim2.fromOffset(44, 44),
+	}, profSec)
+	corner(avatar, 22)
+	local avStroke = stroke(avatar, Theme.accent, 2)
+	onAccent(function() avStroke.Color = Theme.accent end)
+	new("TextLabel", {
+		BackgroundTransparency = 1, Font = Fonts.bold, TextSize = 15, TextColor3 = Theme.text, Text = lp.DisplayName,
+		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+		Position = UDim2.fromOffset(66, 12), Size = UDim2.fromOffset(150, 18),
+	}, profSec)
+	new("TextLabel", {
+		BackgroundTransparency = 1, Font = Fonts.reg, TextSize = 12, TextColor3 = Theme.sub, Text = "@" .. lp.Name,
+		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+		Position = UDim2.fromOffset(66, 31), Size = UDim2.fromOffset(150, 16),
+	}, profSec)
+	local agePill = new("Frame", {
+		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(62, 24),
+		BackgroundColor3 = Theme.card, BorderSizePixel = 0,
+	}, profSec)
+	corner(agePill, 12)
+	stroke(agePill, Theme.line)
+	local ageLbl = new("TextLabel", {
+		BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Font = Fonts.med, TextSize = 11,
+		TextColor3 = Theme.text, Text = "",
+	}, agePill)
+	onLang(function()
+		ageLbl.Text = string.format(tr(L("%d ngày", "%d days")), math.floor(lp.AccountAge))
+	end)
+	task.spawn(function()
+		for _ = 1, 5 do
+			local ok, img, ready = pcall(function()
+				return Players:GetUserThumbnailAsync(lp.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+			end)
+			if ok and img then
+				avatar.Image = img
+				if ready then return end
+			end
+			task.wait(2)
+		end
+	end)
+
+	-- phần HUD hiệu năng
+	local metSec = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(DOCK_W, MET_H), Visible = false }, dock)
+	local panel = metSec
+	UI.overlay = metSec
 
 	local cells = {}
 	for i, d in { { "fps", "FPS" }, { "ft", "FRAME (ms)" }, { "ping", "PING (ms)" }, { "mem", "RAM (MB)" } } do
-		local x = 10 + (i - 1) * 70
+		local x = 12 + (i - 1) * 70
 		new("TextLabel", {
 			BackgroundTransparency = 1, Font = Fonts.med, TextSize = 11, TextColor3 = Theme.sub, Text = d[2],
-			TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(x, 7), Size = UDim2.fromOffset(70, 12),
+			TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(x, 10), Size = UDim2.fromOffset(66, 12),
 		}, panel)
 		cells[d[1]] = new("TextLabel", {
-			BackgroundTransparency = 1, Font = Fonts.bold, TextSize = 19, TextColor3 = Theme.text, Text = "-",
-			TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(x, 19), Size = UDim2.fromOffset(70, 24),
+			BackgroundTransparency = 1, Font = Fonts.bold, TextSize = 20, TextColor3 = Theme.text, Text = "-",
+			TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(x, 23), Size = UDim2.fromOffset(66, 24),
 		}, panel)
+		if i > 1 then
+			new("Frame", {
+				Position = UDim2.fromOffset(x - 8, 14), Size = UDim2.fromOffset(1, 32),
+				BackgroundColor3 = Theme.line, BorderSizePixel = 0,
+			}, panel)
+		end
 	end
 
 	local graph = new("Frame", {
 		BackgroundColor3 = Theme.card, BorderSizePixel = 0, ClipsDescendants = true,
-		Position = UDim2.fromOffset(10, 47), Size = UDim2.fromOffset(280, 28),
+		Position = UDim2.fromOffset(12, 54), Size = UDim2.fromOffset(276, 34),
 	}, panel)
-	corner(graph, 5)
+	corner(graph, 6)
+	stroke(graph, Theme.line)
 	local bars = {}
 	for i = 1, BARS do
 		bars[i] = new("Frame", {
 			AnchorPoint = Vector2.new(0, 1), Position = UDim2.new((i - 1) / BARS, 0, 1, 0),
-			Size = UDim2.new(1 / BARS, -1, 0.06, 0), BackgroundColor3 = COL_OK, BorderSizePixel = 0,
+			Size = UDim2.new(1 / BARS, -1, 0.06, 0), BackgroundColor3 = Theme.accent, BorderSizePixel = 0,
 		}, graph)
 	end
 	-- vạch 16.7 ms (60 FPS) nằm giữa biểu đồ; đỉnh biểu đồ = 33.3 ms (30 FPS)
@@ -1715,8 +1791,20 @@ do
 	UI.overlayDelta = new("TextLabel", {
 		BackgroundTransparency = 1, Font = Fonts.med, TextSize = 12, TextColor3 = Theme.sub, Text = "",
 		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
-		Position = UDim2.fromOffset(10, 79), Size = UDim2.fromOffset(280, 14),
+		Position = UDim2.fromOffset(12, 92), Size = UDim2.fromOffset(276, 14),
 	}, panel)
+
+	-- dock tự co giãn theo phần nào đang hiện
+	local function relayout()
+		local pv, mv = profSec.Visible, metSec.Visible
+		metSec.Position = UDim2.fromOffset(0, pv and PROF_H or 0)
+		dockDiv.Visible = pv and mv
+		dock.Size = UDim2.fromOffset(DOCK_W, (pv and PROF_H or 0) + (mv and MET_H or 0))
+		dock.Visible = pv or mv
+	end
+	profSec:GetPropertyChangedSignal("Visible"):Connect(relayout)
+	metSec:GetPropertyChangedSignal("Visible"):Connect(relayout)
+	relayout()
 
 	local function push(t, v)
 		t[#t + 1] = v
@@ -1730,6 +1818,7 @@ do
 		return s / n
 	end
 	local function ftColor(v) return v <= 18 and COL_OK or (v <= 33.4 and COL_MID or COL_BAD) end
+	local function barColor(v) return v <= 25 and Theme.accent or (v <= 40 and Theme.warn or Theme.danger) end
 
 	-- chữ + màu chênh lệch so với mốc (trung bình ~5 giây gần nhất)
 	function Hud.deltaInfo()
@@ -1770,7 +1859,7 @@ do
 				for i = 1, BARS do
 					local v = ftBuf[(ftIdx + i - 2) % BARS + 1]
 					bars[i].Size = UDim2.new(1 / BARS, -1, math.clamp(v / 33.3, 0.06, 1), 0)
-					bars[i].BackgroundColor3 = ftColor(v)
+					bars[i].BackgroundColor3 = barColor(v)
 				end
 			end
 		end
@@ -1799,53 +1888,6 @@ do
 			UI.statsDelta.Text, UI.statsDelta.TextColor3 = txt, col
 		end
 	end
-
-	-- ===== Thẻ hồ sơ nhân vật (góc màn hình, kéo được) =====
-	local pcard = new("Frame", {
-		Name = "ProfileCard", AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -12, 1, -12),
-		Size = UDim2.fromOffset(224, 64), BackgroundColor3 = Theme.bg, BackgroundTransparency = 0.15,
-		BorderSizePixel = 0, Visible = Config.profileCard,
-	}, Gui)
-	corner(pcard, 10)
-	stroke(pcard, Theme.line)
-	UI.profile = pcard
-	draggable(pcard, pcard)
-	local avatar = new("ImageLabel", {
-		BackgroundColor3 = Theme.card, BorderSizePixel = 0, Image = "",
-		Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(48, 48),
-	}, pcard)
-	corner(avatar, 24)
-	local avStroke = stroke(avatar, Theme.accent, 2)
-	onAccent(function() avStroke.Color = Theme.accent end)
-	new("TextLabel", {
-		BackgroundTransparency = 1, Font = Fonts.bold, TextSize = 14, TextColor3 = Theme.text, Text = lp.DisplayName,
-		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
-		Position = UDim2.fromOffset(66, 8), Size = UDim2.fromOffset(150, 18),
-	}, pcard)
-	new("TextLabel", {
-		BackgroundTransparency = 1, Font = Fonts.reg, TextSize = 12, TextColor3 = Theme.sub, Text = "@" .. lp.Name,
-		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
-		Position = UDim2.fromOffset(66, 26), Size = UDim2.fromOffset(150, 16),
-	}, pcard)
-	local ageLbl = new("TextLabel", {
-		BackgroundTransparency = 1, Font = Fonts.reg, TextSize = 11, TextColor3 = Theme.sub, Text = "",
-		TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(66, 43), Size = UDim2.fromOffset(150, 14),
-	}, pcard)
-	onLang(function()
-		ageLbl.Text = string.format(tr(L("Tài khoản %d ngày", "Account age: %d days")), math.floor(lp.AccountAge))
-	end)
-	task.spawn(function()
-		for _ = 1, 5 do
-			local ok, img, ready = pcall(function()
-				return Players:GetUserThumbnailAsync(lp.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
-			end)
-			if ok and img then
-				avatar.Image = img
-				if ready then return end
-			end
-			task.wait(2)
-		end
-	end)
 
 	local function setOpen(v)
 		Root.Visible = v
