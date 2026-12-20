@@ -2732,17 +2732,17 @@ task.spawn(function()
 end)
 
 --=====================================================================
---  8. INTRO (Classic / Master)
+--  8. INTRO (Classic / Master kiểu TikTok)
 --=====================================================================
 local GOLD = Color3.fromRGB(244, 197, 66)
 
 local function tweenIO(o, t, props)
 	TweenService:Create(o, TweenInfo.new(t, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut), props):Play()
 end
--- ===== MASTER INTRO: kiểu edit TikTok =====
 
-local MASTER_MUSIC = "" -- tuỳ chọn: dán "rbxassetid://ID" nhạc vào đây (nhớ chỉnh BPM bên dưới cho khớp)
-local MASTER_BPM = 150  -- 1 beat = 60 / BPM giây; mọi cú cắt đều bám theo beat này
+-- ===== MASTER INTRO: kiểu edit TikTok =====
+local MASTER_MUSIC = "" -- tuỳ chọn: dán "rbxassetid://ID" nhạc vào đây (để trống = không có tiếng)
+local MASTER_BPM = 165  -- 1 beat = 60 / BPM giây; mọi cú cắt đều bám theo nhịp này (cao hơn = nhanh và gắt hơn)
 
 function Intro.playMaster()
 	if Intro.running then return end
@@ -3080,20 +3080,13 @@ function Intro.playMaster()
 	notify("Glory Hub", L("Đã tải xong", "Loaded"))
 end
 
---[[ SỬA THÊM trong Intro.play (2 dòng): ngay sau dòng
-	if variant ~= "classic" and variant ~= "master" then variant = Config.introMode end
-	thêm:
-	if variant == "master" then return Intro.playMaster() end
-
-	và đưa dòng `Intro.running = true` của Intro.play xuống SAU 2 dòng trên
-	(hiện nó đang nằm trước dòng `if variant ~= ...`), nếu không playMaster sẽ tưởng intro đang chạy và thoát luôn.
-]]
 -- variant: "classic" hoặc "master" (mặc định theo Config.introMode)
 function Intro.play(variant)
 	if Intro.running then return end
-	Intro.running = true
 	if variant ~= "classic" and variant ~= "master" then variant = Config.introMode end
-	local master = (variant == "master")
+	if variant == "master" then return Intro.playMaster() end
+	Intro.running = true
+	local master = false -- nhánh Master cũ không còn dùng; Master chạy ở Intro.playMaster
 	UI.introActive = true
 	UI.relayoutDock()
 	UI.setOpen(false)
@@ -3191,7 +3184,7 @@ function Intro.play(variant)
 		return holder, layout, sc, chars, grads
 	end
 
-	-- extra(holder, sz, total): hiệu ứng thêm cho dòng (dùng ở "Glory Hub" của Master)
+	-- extra(holder, sz, total): hiệu ứng thêm cho dòng
 	local function playLine(segs, sz, stagger, hold, extra)
 		if skipped then return end
 		local holder, layout, sc, chars, grads = buildLine(segs, sz)
@@ -3238,106 +3231,6 @@ function Intro.play(variant)
 		holder:Destroy()
 	end
 
-	-- ===== chỉ Master: hạt vàng bay lên =====
-	local function startParticles()
-		for _ = 1, 34 do
-			local sz = math.random(2, 4)
-			local f = mk("Frame", {
-				Size = UDim2.fromOffset(sz, sz), BackgroundColor3 = GOLD, BackgroundTransparency = 1,
-				BorderSizePixel = 0, ZIndex = 55, Position = UDim2.fromScale(0.5, 1.1),
-			})
-			task.spawn(function()
-				task.wait(math.random() * 3)
-				while alive and not skipped and f.Parent do
-					local x = math.random()
-					local dur = 4 + math.random() * 5
-					f.Position = UDim2.fromScale(x, 1.03)
-					f.BackgroundTransparency = 1
-					tween(f, 0.8, { BackgroundTransparency = 0.35 + math.random() * 0.4 }, ES.Linear)
-					tween(f, dur, { Position = UDim2.fromScale(x + (math.random() - 0.5) * 0.12, -0.04) }, ES.Linear)
-					task.delay(math.max(dur - 0.8, 0.1), function()
-						if f.Parent then tween(f, 0.8, { BackgroundTransparency = 1 }, ES.Linear) end
-					end)
-					task.wait(dur)
-				end
-			end)
-		end
-	end
-
-	-- ===== chỉ Master: thanh tiến trình (mang tính trình diễn, không phản ánh tải thật) =====
-	local function bootStage()
-		local W = math.min(360, math.floor(vp.X * 0.6))
-		local function lbl(align)
-			return mk("TextLabel", {
-				BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, -18),
-				Size = UDim2.fromOffset(W, 18), Font = Fonts.med, TextSize = 13, TextColor3 = GOLD, Text = "",
-				TextXAlignment = align, TextTransparency = 1, ZIndex = 80,
-			})
-		end
-		local title, pct = lbl(Enum.TextXAlignment.Left), lbl(Enum.TextXAlignment.Right)
-		local track = mk("Frame", {
-			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 4), Size = UDim2.fromOffset(W, 4),
-			BackgroundColor3 = Color3.fromRGB(32, 32, 42), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 80,
-		})
-		corner(track, 2)
-		local fill = new("Frame", {
-			Size = UDim2.fromScale(0, 1), BackgroundColor3 = GOLD, BackgroundTransparency = 1, BorderSizePixel = 0,
-		}, track)
-		corner(fill, 2)
-		tween(title, 0.4, { TextTransparency = 0 }); tween(pct, 0.4, { TextTransparency = 0 })
-		tween(track, 0.4, { BackgroundTransparency = 0 }); tween(fill, 0.4, { BackgroundTransparency = 0 })
-
-		local stages = { { "Loading rendering core", 34 }, { "Reading game profiles", 71 }, { "Building interface", 100 } }
-		local cur = 0
-		for _, st in stages do
-			title.Text = st[1]
-			local from, to = cur, st[2]
-			local d = 0.55 + math.random() * 0.25
-			local t0 = os.clock()
-			while not skipped do
-				local a = math.clamp((os.clock() - t0) / d, 0, 1)
-				local p = from + (to - from) * (1 - (1 - a) ^ 2)
-				fill.Size = UDim2.fromScale(p / 100, 1)
-				pct.Text = string.format("%d%%", math.floor(p))
-				if a >= 1 then break end
-				task.wait()
-			end
-			cur = to
-		end
-		iwait(0.25)
-		tween(title, 0.5, { TextTransparency = 1 }); tween(pct, 0.5, { TextTransparency = 1 })
-		tween(track, 0.5, { BackgroundTransparency = 1 }); tween(fill, 0.5, { BackgroundTransparency = 1 })
-		iwait(0.55)
-		title:Destroy(); pct:Destroy(); track:Destroy()
-	end
-
-	-- ===== chỉ Master: vòng sáng lan ra và dòng "MASTER EDITION" khi "Glory Hub" hiện =====
-	local function ring(delayT)
-		task.delay(delayT, function()
-			if skipped then return end
-			local r = mk("Frame", {
-				AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(60, 60),
-				BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 75,
-			})
-			new("UICorner", { CornerRadius = UDim.new(0.5, 0) }, r)
-			local st = new("UIStroke", { Color = GOLD, Thickness = 2, Transparency = 0.1 }, r)
-			local R = math.floor(math.min(vp.X, vp.Y) * 0.9)
-			tween(r, 1.6, { Size = UDim2.fromOffset(R, R) }, ES.Quint)
-			tween(st, 1.6, { Transparency = 1 }, ES.Quad)
-			task.delay(1.8, function() if r.Parent then r:Destroy() end end)
-		end)
-	end
-	local function gloryExtra(_, sz, total)
-		ring(0.1); ring(0.45)
-		local tag = mk("TextLabel", {
-			BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, math.floor(sz * 1.05)),
-			Size = UDim2.fromOffset(400, 20), Font = Fonts.med, TextSize = 14, TextColor3 = GOLD,
-			Text = "M A S T E R   E D I T I O N", TextTransparency = 1, ZIndex = 80,
-		})
-		task.delay(0.9, function() if tag.Parent then tween(tag, 0.8, { TextTransparency = 0 }) end end)
-		task.delay(math.max(total - 0.1, 1), function() if tag.Parent then tween(tag, 0.6, { TextTransparency = 1 }) end end)
-	end
-
 	-- ===== vạch vàng tách đôi, menu lộ ra từ giữa =====
 	local function revealStep()
 		local boxW, boxH = 680 * baseScale, 440 * baseScale
@@ -3369,35 +3262,27 @@ function Intro.play(variant)
 		botEdge.Visible = true
 		tweenIO(top, 1.0, { Position = UDim2.fromScale(0, -0.5) })
 		tweenIO(bot, 1.0, { Position = UDim2.fromScale(0, 1) })
-		local edgeH = master and 4 or 3
+		local edgeH = 3
 		tween(topEdge, 1.0, { Size = UDim2.new(1, 0, 0, edgeH) }, ES.Quad)
 		tween(botEdge, 1.0, { Size = UDim2.new(1, 0, 0, edgeH) }, ES.Quad)
 		tween(ScaleObj, 1.1, { Scale = baseScale }, ES.Quint)
-		if master then
-			local fl = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 85 })
-			tween(fl, 0.12, { BackgroundTransparency = 0.82 })
-			task.delay(0.14, function() if fl.Parent then tween(fl, 0.6, { BackgroundTransparency = 1 }) end end)
-		end
 		iwait(1.15)
 	end
 
-	-- ===== kịch bản =====
+	-- ===== kịch bản Classic =====
 	local steps = {}
 	local function step(f) steps[#steps + 1] = f end
 	step(function()
 		tween(backdrop, 0.7, { BackgroundTransparency = 0 })
-		if master then startParticles() end
 		iwait(0.9)
 	end)
-	if master then step(bootStage) end
-	step(function() playLine({ { t = "You need us?" } }, size, 0.05, master and 1.1 or 0.9) end)
+	step(function() playLine({ { t = "You need us?" } }, size, 0.05, 0.9) end)
 	step(function() playLine({ { t = "You're welcome, " }, { t = name, c = GOLD } }, size, 0.035, 1.1) end)
 	step(function()
 		playLine({ { t = "Devan De Glory " }, { t = "Presents", c = Theme.sub, k = 0.75, f = Fonts.med } }, size, 0.035, 1.2)
 	end)
 	step(function()
-		playLine({ { t = "Glory", c = GOLD }, { t = " Hub" } }, math.floor(size * 1.7), 0.07, master and 1.8 or 1.3,
-			master and gloryExtra or nil)
+		playLine({ { t = "Glory", c = GOLD }, { t = " Hub" } }, math.floor(size * 1.7), 0.07, 1.3)
 	end)
 	step(revealStep)
 
