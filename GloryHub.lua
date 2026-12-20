@@ -91,11 +91,30 @@ end
 --=====================================================================
 local Rules, Originals, Active, Counter = {}, {}, {}, 0
 
+-- Cache theo Model (weak): Model có Humanoid nhớ luôn; Model chưa có thì nhớ 3 giây (Humanoid có thể đến sau)
+local hasHum = setmetatable({}, { __mode = "k" })
+local noHum = setmetatable({}, { __mode = "k" })
+local function modelHasHumanoid(m)
+	if hasHum[m] then return true end
+	local now = os.clock()
+	local exp = noHum[m]
+	if exp and now < exp then return false end
+	if m:FindFirstChildOfClass("Humanoid") then
+		hasHum[m] = true
+		noHum[m] = nil
+		return true
+	end
+	noHum[m] = now + 3
+	return false
+end
+
 local function inCharacter(inst)
 	local m = inst:FindFirstAncestorOfClass("Model")
-	while m do
-		if m:FindFirstChildOfClass("Humanoid") then return true end
+	local depth = 0
+	while m and depth < 32 do
+		if modelHasHumanoid(m) then return true end
 		m = m:FindFirstAncestorOfClass("Model")
+		depth += 1
 	end
 	return false
 end
@@ -189,15 +208,21 @@ local function applyRule(cat, inst)
 	if not props then return end
 	if rule.skipChar and inCharacter(inst) then return end
 	local rec = Originals[cat][inst]
-	if not rec then rec = {}; Originals[cat][inst] = rec end
+	local isNew = (rec == nil)
+	if isNew then rec = {} end
+	local okAny = false
 	for p, v in props do
 		if rec[p] == nil then
 			local ok, cur = pcall(function() return inst[p] end)
 			if ok then rec[p] = cur end
 		end
-		pcall(function() inst[p] = v end)
+		if pcall(function() inst[p] = v end) then okAny = true end
 	end
-	Counter += 1
+	-- chỉ đếm khi thật sự sửa được một vật thể mới
+	if isNew and okAny then
+		Originals[cat][inst] = rec
+		Counter += 1
+	end
 end
 
 local function scan(cat)
@@ -212,26 +237,36 @@ local function scan(cat)
 	end
 end
 
+local function setInstProp(inst, p, v) inst[p] = v end
+
 local function revert(cat)
+	local n = 0
 	for inst, rec in Originals[cat] do
-		if inst.Parent then
-			for p, v in rec do pcall(function() inst[p] = v end) end
-		end
+		n += 1
+		-- khôi phục cả vật thể đang tạm không có Parent (có thể được gắn lại sau)
+		for p, v in rec do pcall(setInstProp, inst, p, v) end
 	end
+	Counter = math.max(0, Counter - n)
 	Originals[cat] = setmetatable({}, { __mode = "k" })
 end
 
+local ActiveCount = 0
 local function setCategory(cat, on)
 	Active[cat] = on
+	ActiveCount = 0
+	for _, v in Active do
+		if v then ActiveCount += 1 end
+	end
 	if on then task.spawn(scan, cat) else revert(cat) end
 end
 
 local function onAdded(inst)
+	if ActiveCount == 0 then return end
 	for cat, on in Active do
 		if on then applyRule(cat, inst) end
 	end
 end
-Workspace.DescendantAdded:Connect(onAdded)
+-- Workspace.DescendantAdded được gộp vào một kết nối duy nhất ở mục 3b (cùng với Engine)
 Lighting.DescendantAdded:Connect(onAdded)
 
 --=====================================================================
@@ -248,6 +283,7 @@ local Config = {
 	saturation = 0.15, contrast = 0.08,
 	safeMode = false,
 	gameAuto = true, profiled = {}, profileCard = true,
+	introOn = true, introMode = "classic",
 }
 
 local function setQuality(level)
@@ -355,12 +391,13 @@ local Engine = {
 	chunkCull = false, entityCull = false, frustum = false, fogHide = false,
 	adaptive = false, humanoidTrim = false,
 	chunkSize = 96, renderDist = 600, effectDist = 160, entityDist = 300,
-	budget = 800, margin = 40, busy = false,
+	budget = 800, margin = 40, busy = 0,
 }
 
 local chunks, chunkList = {}, {}
 local registered = setmetatable({}, { __mode = "k" })
 local queue, queued, qh, qt = {}, {}, 1, 1
+local pendParts, pph, ppt = {}, 1, 1 -- hàng đợi part mới sinh, xử lý có ngân sách mỗi frame
 local cullGen = 0
 
 local function updateFog()
@@ -443,25 +480,26 @@ local function registerPart(part)
 end
 
 -- Áp dụng trạng thái chunk (idempotent, chia nhỏ theo budget thao tác)
+local function setProp(obj, p, v) obj[p] = v end
+
 local function applyChunk(ch, budget)
 	local lvl, i, n = ch.level, ch.cursor, ch.n
 	local inst, prop, val, lv, orig = ch.inst, ch.prop, ch.val, ch.lv, ch.orig
 	while i <= n and budget > 0 do
 		local obj = inst[i]
-		if obj.Parent then
-			local o = orig[i]
-			if lvl >= lv[i] then
-				if o == nil then
-					local p = prop[i]
-					orig[i] = obj[p]
-					obj[p] = val[i]
-					budget -= 1
-				end
-			elseif o ~= nil then
-				obj[prop[i]] = o
-				orig[i] = nil
+		local o = orig[i]
+		if lvl >= lv[i] then
+			if o == nil and obj.Parent then
+				local p = prop[i]
+				orig[i] = obj[p]
+				obj[p] = val[i]
 				budget -= 1
 			end
+		elseif o ~= nil then
+			-- trả lại giá trị gốc kể cả khi vật thể đang tạm không có Parent
+			pcall(setProp, obj, prop[i], o)
+			orig[i] = nil
+			budget -= 1
 		end
 		i += 1
 	end
@@ -475,7 +513,8 @@ local function releaseChunks()
 	chunks, chunkList = {}, {}
 	registered = setmetatable({}, { __mode = "k" })
 	queue, queued, qh, qt = {}, {}, 1, 1
-	Engine.busy = true
+	pendParts, pph, ppt = {}, 1, 1
+	Engine.busy += 1
 	task.spawn(function()
 		for k, ch in list do
 			ch.level = 0
@@ -483,13 +522,13 @@ local function releaseChunks()
 			pcall(applyChunk, ch, math.huge)
 			if k % 30 == 0 then task.wait() end
 		end
-		Engine.busy = false
+		Engine.busy -= 1
 	end)
 end
 
 local function startCull()
 	task.spawn(function()
-		while Engine.busy do task.wait() end
+		while Engine.busy > 0 do task.wait() end
 		if not Engine.chunkCull then return end
 		cullGen += 1
 		local gen = cullGen
@@ -524,6 +563,18 @@ end
 local evalIdx = 0
 RunService.Heartbeat:Connect(function()
 	if not Engine.chunkCull then return end
+
+	-- đăng ký part mới sinh, tối đa 150 part mỗi frame
+	local took = 0
+	while pph < ppt and took < 150 do
+		local part = pendParts[pph]
+		pendParts[pph] = nil
+		pph += 1
+		took += 1
+		if part.Parent then pcall(registerPart, part) end
+	end
+	if pph >= ppt then pph, ppt = 1, 1 end
+
 	local cam = Workspace.CurrentCamera
 	if not cam then return end
 
@@ -675,9 +726,11 @@ end)
 
 -- Vật thể/phần tử mới sinh ra khi đang chạy
 Workspace.DescendantAdded:Connect(function(inst)
+	pcall(onAdded, inst) -- luật tối ưu (trước đây là kết nối riêng ở mục 2)
 	if Engine.chunkCull then
 		if inst:IsA("BasePart") then
-			task.defer(registerPart, inst)
+			pendParts[ppt] = inst
+			ppt += 1
 		else
 			local p = inst.Parent
 			if p and p:IsA("Attachment") then p = p.Parent end
@@ -717,12 +770,26 @@ task.spawn(function()
 	end
 end)
 
+-- Enum của Roblox viết sai chính tả thật: EnviromentalPhysicsThrottle. Tra theo tên để không phụ thuộc cách viết.
+local function physicsThrottleEnum()
+	for _, e in Enum:GetEnums() do
+		if string.find(tostring(e), "PhysicsThrottle", 1, true) then return e end
+	end
+	return nil
+end
+
 local function setPhysicsThrottle(on)
+	local et = physicsThrottleEnum()
+	local skip4 = et and et:FromName("Skip4")
+	local auto = et and et:FromName("DefaultAuto")
+	if not (skip4 and auto) then
+		notify("Glory Hub", L("Bản Roblox này không có tuỳ chọn throttle physics", "This Roblox version has no physics throttle option"), "warn")
+		return
+	end
 	local ok = pcall(function()
 		local ph = settings().Physics
 		ph.AllowSleep = true
-		ph.PhysicsEnvironmentalThrottle = on and Enum.EnviromentalPhysicsThrottle:FromName("Skip4")
-			or Enum.EnviromentalPhysicsThrottle.DefaultAuto
+		ph.PhysicsEnvironmentalThrottle = on and skip4 or auto
 	end)
 	if not ok then notify("Glory Hub", L("Môi trường này chặn chỉnh Physics settings", "This environment blocks Physics settings"), "warn") end
 end
@@ -824,10 +891,11 @@ do
 	local function collect()
 		local data = {
 			v = 3, lang = Lang, autoSave = SaveSystem.autoSave, gameAuto = Config.gameAuto,
-			profiled = Config.profiled, profileCard = Config.profileCard, toggles = {}, sliders = {},
+			profiled = Config.profiled, profileCard = Config.profileCard, introOn = Config.introOn, introMode = Config.introMode,
+			toggles = {}, sliders = {},
 		}
 		for k, c in Controls do
-			if c.kind == "toggle" and k ~= "autoSave" and k ~= "gameAuto" and k ~= "profileCard" then
+			if c.kind == "toggle" and k ~= "autoSave" and k ~= "gameAuto" and k ~= "profileCard" and k ~= "introOn" then
 				data.toggles[k] = c.get()
 			elseif c.kind == "slider" and Touched[k] then
 				data.sliders[k] = c.get()
@@ -908,6 +976,14 @@ do
 			if data.gameAuto ~= nil and Controls.gameAuto then
 				Config.gameAuto = data.gameAuto and true or false
 				Controls.gameAuto.set(Config.gameAuto, true)
+			end
+			if data.introOn ~= nil and Controls.introOn then
+				Config.introOn = data.introOn and true or false
+				Controls.introOn.set(Config.introOn, true)
+			end
+			if data.introMode == "classic" or data.introMode == "master" then
+				Config.introMode = data.introMode
+				setLang(Lang, true) -- làm mới nút chọn phiên bản
 			end
 			if data.profileCard ~= nil and Controls.profileCard then
 				Config.profileCard = data.profileCard and true or false
@@ -1430,7 +1506,7 @@ end
 do
 	Root = new("Frame", {
 		Name = "Root", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(680, 440), BackgroundTransparency = 1, Visible = false,
+		Size = UDim2.fromOffset(680, 440), BackgroundTransparency = 1, Visible = false, ZIndex = 60,
 	}, Gui)
 	ScaleObj = new("UIScale", {}, Root)
 
@@ -1800,11 +1876,12 @@ do
 		metSec.Position = UDim2.fromOffset(0, pv and PROF_H or 0)
 		dockDiv.Visible = pv and mv
 		dock.Size = UDim2.fromOffset(DOCK_W, (pv and PROF_H or 0) + (mv and MET_H or 0))
-		dock.Visible = pv or mv
+		dock.Visible = (pv or mv) and not UI.introActive
 	end
 	profSec:GetPropertyChangedSignal("Visible"):Connect(relayout)
 	metSec:GetPropertyChangedSignal("Visible"):Connect(relayout)
 	relayout()
+	UI.relayoutDock = relayout
 
 	local function push(t, v)
 		t[#t + 1] = v
@@ -1898,10 +1975,11 @@ do
 		end
 	end
 	UI.setOpen = setOpen
+	UI.launcher = Launcher
 	UI.closeBtn.Activated:Connect(function() setOpen(false) end)
 	draggable(Launcher, Launcher, function() setOpen(true) end)
 	UserInputService.InputBegan:Connect(function(i, gp)
-		if gp then return end
+		if gp or UI.introActive then return end
 		if i.KeyCode == Enum.KeyCode.RightShift then
 			setOpen(not Root.Visible)
 		elseif i.KeyCode == HUD_KEY and Controls.fpsOverlay then
@@ -1913,7 +1991,8 @@ end
 --=====================================================================
 --  5. NỘI DUNG CÁC TAB
 --=====================================================================
-local NoPreset = { auto = true, rainbow = true, lockTime = true, fovOn = true, fpsOverlay = true, autoSave = true, safeMode = true, gameAuto = true, selfHighlight = true, profileCard = true }
+local Intro = { running = false }
+local NoPreset = { auto = true, rainbow = true, lockTime = true, fovOn = true, fpsOverlay = true, autoSave = true, safeMode = true, gameAuto = true, selfHighlight = true, profileCard = true, introOn = true }
 
 -- Các mục bị khoá khi bật Chế độ an toàn: chỉ những gì CHỈNH SỬA vật thể / nhân vật của game.
 -- Ánh sáng, hậu kỳ, bầu trời, mức đồ họa Roblox và FOV không đụng tới vật thể của game nên vẫn dùng được.
@@ -2449,6 +2528,27 @@ do
 		function(v) Config.profileCard = v; UI.profile.Visible = v end)
 	Controls.profileCard.set(Config.profileCard, true)
 
+	c = section(p, L("Intro", "Intro"), L("Áp dụng ở lần chạy sau", "Applies next launch"))
+	toggle(c, "introOn", L("Phát intro khi khởi động", "Play intro on startup"),
+		L("Chạm hoặc nhấp để bỏ qua khi đang phát", "Tap or click to skip while it plays"),
+		function(v) Config.introOn = v end)
+	Controls.introOn.set(Config.introOn, true)
+	local mf = addRow(c, 54)
+	label(mf, { Text = L("Phiên bản intro", "Intro version"), Font = Fonts.med, TextSize = 15, Position = UDim2.fromOffset(16, 0), Size = UDim2.new(0.5, 0, 1, 0) })
+	segmented(mf, {
+		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -16, 0.5, 0), Size = UDim2.fromOffset(200, 30),
+	}, { { id = "classic", text = "Classic" }, { id = "master", text = "Master" } },
+		function() return Config.introMode end,
+		function(id)
+			Config.introMode = id
+			setLang(Lang, true) -- làm mới trạng thái nút chọn
+			markDirty()
+		end)
+	buttons(c, {
+		{ text = L("Xem thử Classic", "Preview Classic"), cb = function() task.spawn(Intro.play, "classic") end },
+		{ text = L("Xem thử Master", "Preview Master"), cb = function() task.spawn(Intro.play, "master") end, kind = "primary" },
+	})
+
 	c = section(p, L("Cấu hình", "Configuration"))
 	toggle(c, "autoSave", L("Tự động lưu", "Auto save"),
 		SaveSystem.canSave and L("Lưu sau mỗi thay đổi", "Saves after every change")
@@ -2612,6 +2712,8 @@ selectTab(currentTab)
 captureDefaults() -- ghi nhận giá trị mặc định của thanh trượt trước khi tải cấu hình
 SaveSystem.load(true) -- tự tải cấu hình đã lưu (nếu có)
 refreshGameInfo()
+UI.introActive = Config.introOn -- ẩn dock và khoá phím tắt cho tới khi intro chạy xong
+UI.relayoutDock()
 
 -- Nhận diện game, rồi tự nạp profile ở lần vào đầu tiên (mỗi game một lần)
 task.spawn(function()
@@ -2621,36 +2723,377 @@ task.spawn(function()
 	refreshGameInfo()
 	if Detected and Config.gameAuto and not Config.profiled[Detected] then
 		Config.profiled[Detected] = true
-		task.wait(2.2) -- chờ splash và menu hiện xong
+		task.wait(0.5)
+		while UI.introActive do task.wait(0.3) end -- đợi intro xong rồi mới báo
+		task.wait(0.6)
 		loadGameProfile(Detected)
 		markDirty()
 	end
 end)
 
-task.spawn(function()
-	local Splash = new("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(240, 190), BackgroundColor3 = Theme.card, BorderSizePixel = 0,
-		ClipsDescendants = true, ZIndex = 50,
-	}, Gui)
-	corner(Splash, 16)
-	stroke(Splash, Theme.accent, 1.5)
-	new("UIScale", { Scale = baseScale }, Splash)
-	buildLogo(Splash, 7, UDim2.new(0.5, 0, 0, 26), Vector2.new(0.5, 0))
-	new("TextLabel", {
-		BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 132),
-		Size = UDim2.new(1, 0, 0, 28), Text = "Glory Hub", TextColor3 = Theme.text,
-		Font = Fonts.bold, TextSize = 24, ZIndex = 51,
-	}, Splash)
-	local sub = new("TextLabel", {
-		BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 160),
-		Size = UDim2.new(1, 0, 0, 16), TextColor3 = Theme.sub, Font = Fonts.reg, TextSize = 13, Text = "", ZIndex = 51,
-	}, Splash)
-	bind(sub, "Text", L("Tối ưu hiệu năng", "Performance toolkit"))
-	task.wait(1.2)
-	tween(Splash, 0.25, { Size = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quad)
-	task.wait(0.3)
-	Splash:Destroy()
-	UI.setOpen(true)
+--=====================================================================
+--  8. INTRO (Classic / Master)
+--=====================================================================
+local GOLD = Color3.fromRGB(244, 197, 66)
+
+local function tweenIO(o, t, props)
+	TweenService:Create(o, TweenInfo.new(t, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut), props):Play()
+end
+
+-- variant: "classic" hoặc "master" (mặc định theo Config.introMode)
+function Intro.play(variant)
+	if Intro.running then return end
+	Intro.running = true
+	if variant ~= "classic" and variant ~= "master" then variant = Config.introMode end
+	local master = (variant == "master")
+	UI.introActive = true
+	UI.relayoutDock()
+	UI.setOpen(false)
+	UI.launcher.Visible = false
+
+	local made, skipped, alive = {}, false, true
+	local backdrop
+	local cam = Workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+	local size = math.clamp(math.floor(vp.Y * 0.06), 22, 46)
+	local BG = Color3.fromRGB(6, 6, 10)
+	local WHITE = Color3.fromRGB(245, 245, 250)
+	local ES = Enum.EasingStyle
+	local name = (lp.DisplayName ~= "" and lp.DisplayName) or lp.Name
+
+	local function mk(class, props)
+		local o = new(class, props, Gui)
+		made[#made + 1] = o
+		return o
+	end
+	local function iwait(t)
+		local e = 0
+		while e < t and not skipped do e += task.wait(0.03) end
+	end
+
+	-- lớp nền đen, nút bỏ qua, dòng gợi ý
+	backdrop = mk("Frame", {
+		Name = "IntroBg", Size = UDim2.fromScale(1, 1), BackgroundColor3 = BG, BackgroundTransparency = 1,
+		BorderSizePixel = 0, ZIndex = 50,
+	})
+	local skipBtn = mk("TextButton", {
+		Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 300, AutoButtonColor = false,
+	})
+	skipBtn.Activated:Connect(function() skipped = true end)
+	local hint = mk("TextLabel", {
+		BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -24),
+		Size = UDim2.fromOffset(300, 18), Font = Fonts.reg, TextSize = 13, TextColor3 = Theme.sub,
+		TextTransparency = 1, ZIndex = 90, Text = tr(L("Chạm hoặc nhấp để bỏ qua", "Tap or click to skip")),
+	})
+	task.delay(1.2, function() if hint.Parent then tween(hint, 0.6, { TextTransparency = 0.35 }) end end)
+
+	-- vạch vàng mảnh dưới mỗi dòng chữ
+	local rule = mk("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, size), Size = UDim2.fromOffset(0, 2),
+		BackgroundColor3 = GOLD, BorderSizePixel = 0, ZIndex = 80,
+	})
+	new("UIGradient", {
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1),
+		}),
+	}, rule)
+
+	-- mỗi chữ cái là một TextLabel để hiện lần lượt
+	local function buildLine(segs, sz)
+		local holder = mk("Frame", {
+			BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(0, sz + 12), AutomaticSize = Enum.AutomaticSize.X, ZIndex = 80,
+		})
+		local layout = new("UIListLayout", {
+			FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Center,
+			VerticalAlignment = Enum.VerticalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder,
+			Padding = UDim.new(0, 0),
+		}, holder)
+		local sc = new("UIScale", { Scale = 1 }, holder)
+		local chars, grads, n = {}, {}, 0
+		for _, seg in segs do
+			local csz = math.floor(sz * (seg.k or 1))
+			for _, cp in utf8.codes(seg.t) do
+				local ch = utf8.char(cp)
+				n += 1
+				if ch == " " then
+					new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(math.floor(csz * 0.32), 1), LayoutOrder = n }, holder)
+				else
+					local base = seg.c or WHITE
+					local l = new("TextLabel", {
+						BackgroundTransparency = 1, Font = seg.f or Fonts.bold, TextSize = csz,
+						TextColor3 = master and Color3.new(1, 1, 1) or base, Text = ch, TextTransparency = 1,
+						AutomaticSize = Enum.AutomaticSize.XY, Size = UDim2.fromOffset(0, 0), LayoutOrder = n,
+					}, holder)
+					chars[#chars + 1] = l
+					if master then
+						-- Master: dải sáng chạy qua từng chữ (UIGradient tô cả màu chữ)
+						local dim = (base == WHITE) and Color3.fromRGB(200, 200, 212) or base
+						grads[#grads + 1] = new("UIGradient", {
+							Color = ColorSequence.new({
+								ColorSequenceKeypoint.new(0, dim), ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)),
+								ColorSequenceKeypoint.new(1, dim),
+							}),
+							Offset = Vector2.new(-1, 0),
+						}, l)
+					end
+				end
+			end
+		end
+		return holder, layout, sc, chars, grads
+	end
+
+	-- extra(holder, sz, total): hiệu ứng thêm cho dòng (dùng ở "Glory Hub" của Master)
+	local function playLine(segs, sz, stagger, hold, extra)
+		if skipped then return end
+		local holder, layout, sc, chars, grads = buildLine(segs, sz)
+		local padEnd = math.floor(sz * 0.03)
+		layout.Padding = UDim.new(0, padEnd)
+		for _ = 1, 6 do
+			RunService.Heartbeat:Wait()
+			if holder.AbsoluteSize.X > 0 then break end
+		end
+		local w = holder.AbsoluteSize.X
+		local fit = math.min(1, (vp.X * 0.92) / math.max(w, 1))
+		sc.Scale = fit * 0.92
+		if master then layout.Padding = UDim.new(0, math.floor(sz * 0.4)) end -- chữ giãn rộng rồi thu lại
+
+		rule.Position = UDim2.new(0.5, 0, 0.5, math.floor(sz * 0.85))
+		rule.Size = UDim2.fromOffset(0, 2)
+		rule.BackgroundTransparency = 0
+
+		local inDur = #chars * stagger + 0.5
+		tween(sc, inDur + hold + 0.2, { Scale = fit }, ES.Quint)
+		if master then tween(layout, inDur + 0.6, { Padding = UDim.new(0, padEnd) }, ES.Quint) end
+		for i, l in chars do
+			task.delay((i - 1) * stagger, function()
+				if l.Parent then tween(l, 0.5, { TextTransparency = 0 }) end
+			end)
+		end
+		tween(rule, 0.9, { Size = UDim2.fromOffset(math.min(w * fit * 0.7, vp.X * 0.6), 2) }, ES.Quint)
+		if master then
+			for i, g in grads do
+				task.delay(inDur * 0.7 + (i - 1) * 0.045, function()
+					if g.Parent then
+						TweenService:Create(g, TweenInfo.new(0.8, ES.Sine, Enum.EasingDirection.InOut), { Offset = Vector2.new(1, 0) }):Play()
+					end
+				end)
+			end
+		end
+		if extra then task.spawn(extra, holder, sz, inDur + hold) end
+
+		iwait(inDur + hold)
+		for _, l in chars do tween(l, 0.55, { TextTransparency = 1 }) end
+		tween(sc, 0.65, { Scale = fit * 1.05 })
+		tween(rule, 0.5, { BackgroundTransparency = 1 })
+		iwait(0.65)
+		holder:Destroy()
+	end
+
+	-- ===== chỉ Master: hạt vàng bay lên =====
+	local function startParticles()
+		for _ = 1, 34 do
+			local sz = math.random(2, 4)
+			local f = mk("Frame", {
+				Size = UDim2.fromOffset(sz, sz), BackgroundColor3 = GOLD, BackgroundTransparency = 1,
+				BorderSizePixel = 0, ZIndex = 55, Position = UDim2.fromScale(0.5, 1.1),
+			})
+			task.spawn(function()
+				task.wait(math.random() * 3)
+				while alive and not skipped and f.Parent do
+					local x = math.random()
+					local dur = 4 + math.random() * 5
+					f.Position = UDim2.fromScale(x, 1.03)
+					f.BackgroundTransparency = 1
+					tween(f, 0.8, { BackgroundTransparency = 0.35 + math.random() * 0.4 }, ES.Linear)
+					tween(f, dur, { Position = UDim2.fromScale(x + (math.random() - 0.5) * 0.12, -0.04) }, ES.Linear)
+					task.delay(math.max(dur - 0.8, 0.1), function()
+						if f.Parent then tween(f, 0.8, { BackgroundTransparency = 1 }, ES.Linear) end
+					end)
+					task.wait(dur)
+				end
+			end)
+		end
+	end
+
+	-- ===== chỉ Master: thanh tiến trình (mang tính trình diễn, không phản ánh tải thật) =====
+	local function bootStage()
+		local W = math.min(360, math.floor(vp.X * 0.6))
+		local function lbl(align)
+			return mk("TextLabel", {
+				BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, -18),
+				Size = UDim2.fromOffset(W, 18), Font = Fonts.med, TextSize = 13, TextColor3 = GOLD, Text = "",
+				TextXAlignment = align, TextTransparency = 1, ZIndex = 80,
+			})
+		end
+		local title, pct = lbl(Enum.TextXAlignment.Left), lbl(Enum.TextXAlignment.Right)
+		local track = mk("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 4), Size = UDim2.fromOffset(W, 4),
+			BackgroundColor3 = Color3.fromRGB(32, 32, 42), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 80,
+		})
+		corner(track, 2)
+		local fill = new("Frame", {
+			Size = UDim2.fromScale(0, 1), BackgroundColor3 = GOLD, BackgroundTransparency = 1, BorderSizePixel = 0,
+		}, track)
+		corner(fill, 2)
+		tween(title, 0.4, { TextTransparency = 0 }); tween(pct, 0.4, { TextTransparency = 0 })
+		tween(track, 0.4, { BackgroundTransparency = 0 }); tween(fill, 0.4, { BackgroundTransparency = 0 })
+
+		local stages = { { "Loading rendering core", 34 }, { "Reading game profiles", 71 }, { "Building interface", 100 } }
+		local cur = 0
+		for _, st in stages do
+			title.Text = st[1]
+			local from, to = cur, st[2]
+			local d = 0.55 + math.random() * 0.25
+			local t0 = os.clock()
+			while not skipped do
+				local a = math.clamp((os.clock() - t0) / d, 0, 1)
+				local p = from + (to - from) * (1 - (1 - a) ^ 2)
+				fill.Size = UDim2.fromScale(p / 100, 1)
+				pct.Text = string.format("%d%%", math.floor(p))
+				if a >= 1 then break end
+				task.wait()
+			end
+			cur = to
+		end
+		iwait(0.25)
+		tween(title, 0.5, { TextTransparency = 1 }); tween(pct, 0.5, { TextTransparency = 1 })
+		tween(track, 0.5, { BackgroundTransparency = 1 }); tween(fill, 0.5, { BackgroundTransparency = 1 })
+		iwait(0.55)
+		title:Destroy(); pct:Destroy(); track:Destroy()
+	end
+
+	-- ===== chỉ Master: vòng sáng lan ra và dòng "MASTER EDITION" khi "Glory Hub" hiện =====
+	local function ring(delayT)
+		task.delay(delayT, function()
+			if skipped then return end
+			local r = mk("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(60, 60),
+				BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 75,
+			})
+			new("UICorner", { CornerRadius = UDim.new(0.5, 0) }, r)
+			local st = new("UIStroke", { Color = GOLD, Thickness = 2, Transparency = 0.1 }, r)
+			local R = math.floor(math.min(vp.X, vp.Y) * 0.9)
+			tween(r, 1.6, { Size = UDim2.fromOffset(R, R) }, ES.Quint)
+			tween(st, 1.6, { Transparency = 1 }, ES.Quad)
+			task.delay(1.8, function() if r.Parent then r:Destroy() end end)
+		end)
+	end
+	local function gloryExtra(_, sz, total)
+		ring(0.1); ring(0.45)
+		local tag = mk("TextLabel", {
+			BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, math.floor(sz * 1.05)),
+			Size = UDim2.fromOffset(400, 20), Font = Fonts.med, TextSize = 14, TextColor3 = GOLD,
+			Text = "M A S T E R   E D I T I O N", TextTransparency = 1, ZIndex = 80,
+		})
+		task.delay(0.9, function() if tag.Parent then tween(tag, 0.8, { TextTransparency = 0 }) end end)
+		task.delay(math.max(total - 0.1, 1), function() if tag.Parent then tween(tag, 0.6, { TextTransparency = 1 }) end end)
+	end
+
+	-- ===== vạch vàng tách đôi, menu lộ ra từ giữa =====
+	local function revealStep()
+		local boxW, boxH = 680 * baseScale, 440 * baseScale
+		local box = mk("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(boxW, boxH),
+			BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 70,
+		})
+		local top = new("Frame", { Size = UDim2.fromScale(1, 0.5), BackgroundColor3 = BG, BorderSizePixel = 0 }, box)
+		local bot = new("Frame", { Position = UDim2.fromScale(0, 0.5), Size = UDim2.fromScale(1, 0.5), BackgroundColor3 = BG, BorderSizePixel = 0 }, box)
+		local topEdge = new("Frame", {
+			AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 1),
+			BackgroundColor3 = GOLD, BorderSizePixel = 0, Visible = false,
+		}, top)
+		local botEdge = new("Frame", { Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = GOLD, BorderSizePixel = 0, Visible = false }, bot)
+		local line = mk("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(0, 2),
+			BackgroundColor3 = GOLD, BorderSizePixel = 0, ZIndex = 80,
+		})
+		Root.Visible = true -- nằm dưới hai nửa màn che nên chưa thấy
+		ScaleObj.Scale = baseScale * 0.95
+
+		tween(line, 0.8, { Size = UDim2.fromOffset(boxW, 2) }, ES.Quint)
+		iwait(1.0)
+		if skipped then return end
+
+		-- vạch tách thành hai nửa: nửa trên đi lên, nửa dưới đi xuống, menu hiện ra ở giữa
+		line.Visible = false
+		topEdge.Visible = true
+		botEdge.Visible = true
+		tweenIO(top, 1.0, { Position = UDim2.fromScale(0, -0.5) })
+		tweenIO(bot, 1.0, { Position = UDim2.fromScale(0, 1) })
+		local edgeH = master and 4 or 3
+		tween(topEdge, 1.0, { Size = UDim2.new(1, 0, 0, edgeH) }, ES.Quad)
+		tween(botEdge, 1.0, { Size = UDim2.new(1, 0, 0, edgeH) }, ES.Quad)
+		tween(ScaleObj, 1.1, { Scale = baseScale }, ES.Quint)
+		if master then
+			local fl = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 85 })
+			tween(fl, 0.12, { BackgroundTransparency = 0.82 })
+			task.delay(0.14, function() if fl.Parent then tween(fl, 0.6, { BackgroundTransparency = 1 }) end end)
+		end
+		iwait(1.15)
+	end
+
+	-- ===== kịch bản =====
+	local steps = {}
+	local function step(f) steps[#steps + 1] = f end
+	step(function()
+		tween(backdrop, 0.7, { BackgroundTransparency = 0 })
+		if master then startParticles() end
+		iwait(0.9)
+	end)
+	if master then step(bootStage) end
+	step(function() playLine({ { t = "You need us?" } }, size, 0.05, master and 1.1 or 0.9) end)
+	step(function() playLine({ { t = "You're welcome, " }, { t = name, c = GOLD } }, size, 0.035, 1.1) end)
+	step(function()
+		playLine({ { t = "Devan De Glory " }, { t = "Presents", c = Theme.sub, k = 0.75, f = Fonts.med } }, size, 0.035, 1.2)
+	end)
+	step(function()
+		playLine({ { t = "Glory", c = GOLD }, { t = " Hub" } }, math.floor(size * 1.7), 0.07, master and 1.8 or 1.3,
+			master and gloryExtra or nil)
+	end)
+	step(revealStep)
+
+	local ok, err = pcall(function()
+		for _, st in steps do
+			if skipped then break end
+			st()
+		end
+	end)
+	if not ok then warn("[Glory Hub] intro: " .. tostring(err)) end
+
+	-- dọn dẹp: luôn mở menu, kể cả khi bị bỏ qua hoặc lỗi giữa chừng
+	alive = false
+	Root.Visible = true
+	ScaleObj.Scale = baseScale
+	UI.launcher.Visible = false
+	for _, o in made do
+		if o ~= backdrop and o.Parent then o:Destroy() end
+	end
+	if backdrop and backdrop.Parent then
+		tween(backdrop, skipped and 0.35 or 0.7, { BackgroundTransparency = 1 })
+		task.wait(skipped and 0.4 or 0.75)
+		backdrop:Destroy()
+	end
+	Intro.running = false
+	UI.introActive = false
+	UI.relayoutDock()
 	notify("Glory Hub", L("Đã tải xong", "Loaded"))
+end
+
+task.spawn(function()
+	if not game:IsLoaded() then game.Loaded:Wait() end
+	task.wait(0.4) -- đợi mọi thứ khởi tạo xong rồi mới phát
+	if Config.introOn then
+		local ok, err = pcall(Intro.play)
+		if not ok then
+			warn("[Glory Hub] intro: " .. tostring(err))
+			Intro.running = false
+			UI.introActive = false
+			UI.relayoutDock()
+			UI.setOpen(true)
+		end
+	else
+		UI.setOpen(true)
+		notify("Glory Hub", L("Đã tải xong", "Loaded"))
+	end
 end)
