@@ -1740,6 +1740,11 @@ local Presets = {
 	balanced = { quality = 5, dist = 700, on = { "fidelity", "shadows", "globalShadows", "water", "noClouds",
 		"animThrottle", "nameDist", "chunkCull", "fogHide", "humanoidTrim" } },
 	pretty = { quality = 10, dist = 1200, on = { "fidelity", "bloom", "color", "sunrays" } },
+	-- Potato: cực đoan hơn "Siêu nhẹ", dành cho máy rất yếu (đổi lại hình ảnh xấu và vật thể xa biến mất sớm)
+	spud = { quality = 1, dist = 250, on = { "materials", "shadows", "fidelity", "textures", "particles", "postfx",
+		"globalShadows", "envReflect", "water", "terrainDeco", "noClouds", "flatAtmo", "animThrottle", "nameDist",
+		"chunkCull", "entityCull", "fogHide", "frustum", "adaptive", "humanoidTrim", "physicsThrottle", "meshLod", "tech" },
+		vals = { effectDist = 80, entityDist = 150, animDist = 60, nameDistance = 20, chunkSize = 64, budget = 1500, margin = 30 } },
 	restore = { quality = 0, dist = 600, on = {} },
 }
 
@@ -1935,6 +1940,7 @@ do
 	buttons(c, {
 		{ text = L("Siêu nhẹ", "Lightest"), cb = function() applyPreset("potato") end },
 		{ text = L("Cân bằng", "Balanced"), cb = function() applyPreset("balanced") end, kind = "primary" },
+		{ text = "Potato", cb = function() applyPreset("spud") end, kind = "danger" },
 		{ text = L("Đẹp", "Visual"), cb = function() applyPreset("pretty") end },
 		{ text = L("Mặc định", "Reset"), cb = function() applyPreset("restore") end },
 	})
