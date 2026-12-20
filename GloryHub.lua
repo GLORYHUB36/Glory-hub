@@ -1817,6 +1817,18 @@ local GameProfiles = {
 			vals = { fpscap = 240 },
 		},
 	},
+	jjs = {
+		name = "Jujutsu Shenanigans",
+		ids = { 9391468976 },
+		keywords = { "jujutsu shenanigans" },
+		note = L("Giảm tải GPU để frame time thấp; giữ nhân vật, hiệu ứng chiêu và nhịp đánh, FPS cap 240",
+			"Cuts GPU load for low frame time; keeps characters, move effects and combat rhythm, FPS cap 240"),
+		profile = {
+			quality = 3, dist = 600,
+			on = { "shadows", "fidelity", "postfx", "globalShadows", "envReflect", "water", "terrainDeco", "noClouds", "flatAtmo" },
+			vals = { fpscap = 240 },
+		},
+	},
 	brookhaven = {
 		name = "Brookhaven",
 		ids = { 4924922222 },
@@ -1913,6 +1925,9 @@ do
 		end },
 		{ text = "Blox Fruits", cb = function() loadGameProfile("bloxfruits") end },
 		{ text = "TSB", cb = function() loadGameProfile("tsb") end },
+	})
+	buttons(c, {
+		{ text = "Jujutsu Shenanigans", cb = function() loadGameProfile("jjs") end },
 		{ text = "Brookhaven", cb = function() loadGameProfile("brookhaven") end },
 	})
 
