@@ -2956,22 +2956,114 @@ function Intro.playMaster()
 		return holder, sz
 	end
 
+	-- ===== một dòng chữ hiện dần từng từ, luôn nằm chung một hàng (kiểu aura) =====
+	-- words: { "YOU", "NEED", "US?" }; o.colors = { [3] = màu } tô riêng từng từ
+	local function auraLine(words, o)
+		o = o or {}
+		clear()
+		local full = table.concat(words, " ")
+		local len = utf8.len(full) or #full
+		local sz = math.min(o.size or baseSize * 1.3, math.floor(vp.X * 0.92 / (math.max(len, 1) * 0.62)))
+		local cols = o.colors or {}
+
+		local holder = new("Frame", {
+			BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.new(1, 0, 0, math.floor(sz * 1.5)), ZIndex = 10,
+		}, stage)
+		cur[#cur + 1] = holder
+		local hs = new("UIScale", { Scale = 1 }, holder)
+
+		local function layer(col, z, alpha)
+			return new("TextLabel", {
+				BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Font = Enum.Font.GothamBlack,
+				TextSize = sz, TextColor3 = col, Text = "", RichText = true, TextTransparency = alpha or 0,
+				ZIndex = z, TextWrapped = false,
+			}, holder)
+		end
+		local red, cyan, main = layer(RED, 1, 0.25), layer(CYAN, 2, 0.25), layer(WHITE, 3, 0)
+
+		-- vạch vàng mảnh dưới chữ, dài ra theo số từ đã hiện
+		local rule = new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, math.floor(sz * 0.78)),
+			Size = UDim2.fromOffset(0, 2), BackgroundColor3 = GOLD, BorderSizePixel = 0, ZIndex = 9,
+		}, stage)
+		cur[#cur + 1] = rule
+
+		local shown = 0
+		local function render()
+			local function build(coloured)
+				local parts = {}
+				for i, w in words do
+					local attrs = ""
+					if coloured and cols[i] then attrs = attrs .. string.format(' color="#%s"', cols[i]:ToHex()) end
+					if i > shown then attrs = attrs .. ' transparency="1"' end -- từ chưa tới: ẩn nhưng vẫn giữ chỗ
+					parts[i] = (attrs ~= "") and string.format("<font%s>%s</font>", attrs, w) or w
+				end
+				return table.concat(parts, " ")
+			end
+			red.Text, cyan.Text, main.Text = build(false), build(false), build(true)
+		end
+		render()
+
+		local function jitter(amp)
+			task.spawn(function()
+				local t = os.clock()
+				while holder.Parent and os.clock() - t < 0.35 and not skipped do
+					local a = math.max(math.floor(amp), 1)
+					local j = rng:NextInteger(-a, a)
+					red.Position = UDim2.fromOffset(-j, rng:NextInteger(-3, 3))
+					cyan.Position = UDim2.fromOffset(j, rng:NextInteger(-3, 3))
+					main.Position = UDim2.fromOffset(rng:NextInteger(-2, 2), 0)
+					amp *= 0.8
+					task.wait(0.04)
+				end
+				if red.Parent then
+					red.Position = UDim2.fromOffset(-2, 0)
+					cyan.Position = UDim2.fromOffset(2, 0)
+					main.Position = UDim2.new()
+				end
+			end)
+		end
+
+		local api = {}
+		function api.show(n, amp, kick)
+			shown = n
+			render()
+			local base = 1 + 0.035 * n -- mỗi từ mới, cả dòng đẩy sát camera thêm một chút
+			hs.Scale = base + (kick or 0.06)
+			tween(hs, 0.18, { Scale = base }, ES.Quart)
+			if n >= #words then
+				task.delay(0.2, function()
+					if hs.Parent then tween(hs, BEAT * 2, { Scale = base * 1.06 }, ES.Linear) end
+				end)
+			end
+			tween(rule, 0.35, { Size = UDim2.fromOffset(math.floor(vp.X * 0.2 * n), 2) }, ES.Quint)
+			jitter(amp or 14)
+		end
+		return api
+	end
+
 	-- ===== kịch bản theo beat =====
 	local events = {}
 	local function ev(beat, fn) events[#events + 1] = { beat, fn } end
 
+	-- "YOU NEED US?" chung một dòng, nền đen, từng từ vào theo nhịp
+	local aura
 	ev(1, function()
-		cut(BLACK); slam("YOU", { color = WHITE })
-		hit(5, 0.04, WHITE, 0.8)
+		cut(BLACK)
+		aura = auraLine({ "YOU", "NEED", "US?" }, { colors = { [3] = GOLD } })
+		aura.show(1, 14, 0.12)
+		hit(4, 0.03, WHITE, 0.85)
 	end)
-	ev(2, function()
-		cut(GOLD); slam("NEED", { color = BLACK })
-		hit(8, 0.05, GOLD, 0.6)
+	ev(1.75, function()
+		if aura then aura.show(2, 18, 0.08) end
+		hit(8, 0.05, WHITE, 0.7)
 	end)
-	ev(3, function()
-		cut(WHITE); slam("US?", { color = BLACK, size = baseSize * 1.5, glitch = 22 })
-		hit(14, 0.08)
-		speedLines(10, BLACK)
+	ev(2.5, function()
+		if aura then aura.show(3, 30, 0.16) end
+		hit(20, 0.1, GOLD, 0.35)
+		ring(GOLD, 0); sparks(10)
+		speedLines(14, WHITE)
 	end)
 	ev(4, function()
 		cut(BLACK); slam("WELCOME", { color = WHITE, size = baseSize * 0.9 })
