@@ -143,6 +143,40 @@ Rules.postfx = {
 		end
 	end,
 }
+Rules.lights = {
+	fn = function(i)
+		if i:IsA("Light") then return { Enabled = false } end
+	end,
+}
+Rules.billboards = {
+	fn = function(i)
+		if i:IsA("BillboardGui") then return { Enabled = false } end
+	end,
+}
+Rules.accessories = {
+	fn = function(i)
+		-- chỉ phụ kiện của người khác; nhân vật của bạn (tên model = tên bạn) giữ nguyên
+		if i.Name == "Handle" and i:IsA("BasePart") and i.Parent and i.Parent:IsA("Accessory") then
+			local m = i.Parent.Parent
+			if not (m and m.Name == lp.Name) then return { Transparency = 1 } end
+		end
+	end,
+}
+Rules.particlesLite = {
+	fn = function(i)
+		if i:IsA("ParticleEmitter") then
+			-- tính từ giá trị gốc để không bị giảm chồng nếu áp dụng hai lần
+			local rec = Originals.particlesLite[i]
+			return { Rate = (rec and rec.Rate or i.Rate) * 0.3 }
+		end
+	end,
+}
+Rules.vfxMisc = {
+	fn = function(i)
+		if i:IsA("Explosion") or i:IsA("ForceField") then return { Visible = false } end
+		if i:IsA("Highlight") then return { Enabled = false } end
+	end,
+}
 
 for cat in Rules do
 	Originals[cat] = setmetatable({}, { __mode = "k" })
@@ -1714,6 +1748,7 @@ local NoPreset = { auto = true, rainbow = true, lockTime = true, fovOn = true, f
 -- Ánh sáng, hậu kỳ, bầu trời, mức đồ họa Roblox và FOV không đụng tới vật thể của game nên vẫn dùng được.
 LockedKeys = {
 	materials = true, shadows = true, fidelity = true, textures = true, particles = true,
+	lights = true, billboards = true, accessories = true, particlesLite = true, vfxMisc = true,
 	animThrottle = true, nameDist = true, auto = true,
 	chunkCull = true, entityCull = true, frustum = true, adaptive = true,
 	humanoidTrim = true, physicsThrottle = true, meshLod = true,
@@ -1736,14 +1771,17 @@ end
 local Presets = {
 	potato = { quality = 1, dist = 350, on = { "materials", "shadows", "fidelity", "textures", "particles", "postfx",
 		"globalShadows", "envReflect", "water", "noClouds", "flatAtmo", "animThrottle", "nameDist",
-		"chunkCull", "entityCull", "fogHide", "humanoidTrim", "meshLod" } },
+		"chunkCull", "entityCull", "fogHide", "humanoidTrim", "meshLod",
+		"lights", "vfxMisc", "accessories", "softShadows" } },
 	balanced = { quality = 5, dist = 700, on = { "fidelity", "shadows", "globalShadows", "water", "noClouds",
-		"animThrottle", "nameDist", "chunkCull", "fogHide", "humanoidTrim" } },
+		"animThrottle", "nameDist", "chunkCull", "fogHide", "humanoidTrim",
+		"particlesLite", "softShadows" } },
 	pretty = { quality = 10, dist = 1200, on = { "fidelity", "bloom", "color", "sunrays" } },
 	-- Potato: cực đoan hơn "Siêu nhẹ", dành cho máy rất yếu (đổi lại hình ảnh xấu và vật thể xa biến mất sớm)
 	spud = { quality = 1, dist = 250, on = { "materials", "shadows", "fidelity", "textures", "particles", "postfx",
 		"globalShadows", "envReflect", "water", "terrainDeco", "noClouds", "flatAtmo", "animThrottle", "nameDist",
-		"chunkCull", "entityCull", "fogHide", "frustum", "adaptive", "humanoidTrim", "physicsThrottle", "meshLod", "tech" },
+		"chunkCull", "entityCull", "fogHide", "frustum", "adaptive", "humanoidTrim", "physicsThrottle", "meshLod", "tech",
+		"lights", "billboards", "vfxMisc", "accessories", "softShadows" },
 		vals = { effectDist = 80, entityDist = 150, animDist = 60, nameDistance = 20, chunkSize = 64, budget = 1500, margin = 30 } },
 	restore = { quality = 0, dist = 600, on = {} },
 }
@@ -1806,7 +1844,8 @@ local GameProfiles = {
 		profile = {
 			quality = 4, dist = 800,
 			on = { "shadows", "fidelity", "postfx", "globalShadows", "envReflect", "water", "terrainDeco",
-				"noClouds", "flatAtmo", "animThrottle", "nameDist", "chunkCull", "entityCull", "fogHide" },
+				"noClouds", "flatAtmo", "animThrottle", "nameDist", "chunkCull", "entityCull", "fogHide",
+				"particlesLite", "softShadows", "accessories" },
 			vals = { effectDist = 140, entityDist = 400, animDist = 160, nameDistance = 50, budget = 1000 },
 		},
 	},
@@ -1818,7 +1857,7 @@ local GameProfiles = {
 			"Cuts GPU load for low frame time; keeps characters, move effects and combat rhythm, FPS cap 240"),
 		profile = {
 			quality = 3, dist = 600,
-			on = { "shadows", "fidelity", "postfx", "globalShadows", "envReflect", "water", "terrainDeco", "noClouds", "flatAtmo" },
+			on = { "shadows", "fidelity", "postfx", "globalShadows", "envReflect", "water", "terrainDeco", "noClouds", "flatAtmo", "softShadows" },
 			vals = { fpscap = 240 },
 		},
 	},
@@ -1830,7 +1869,7 @@ local GameProfiles = {
 			"Cuts GPU load for low frame time; keeps characters, move effects and combat rhythm, FPS cap 240"),
 		profile = {
 			quality = 3, dist = 600,
-			on = { "shadows", "fidelity", "postfx", "globalShadows", "envReflect", "water", "terrainDeco", "noClouds", "flatAtmo" },
+			on = { "shadows", "fidelity", "postfx", "globalShadows", "envReflect", "water", "terrainDeco", "noClouds", "flatAtmo", "softShadows" },
 			vals = { fpscap = 240 },
 		},
 	},
@@ -1843,7 +1882,8 @@ local GameProfiles = {
 		profile = {
 			quality = 3, dist = 450,
 			on = { "shadows", "fidelity", "textures", "globalShadows", "envReflect", "water", "terrainDeco", "noClouds",
-				"flatAtmo", "animThrottle", "nameDist", "chunkCull", "entityCull", "fogHide", "humanoidTrim", "adaptive" },
+				"flatAtmo", "animThrottle", "nameDist", "chunkCull", "entityCull", "fogHide", "humanoidTrim", "adaptive",
+				"lights", "accessories", "softShadows", "particlesLite" },
 			vals = { effectDist = 110, entityDist = 220, animDist = 100, nameDistance = 30, budget = 1200 },
 		},
 	},
@@ -1957,6 +1997,16 @@ do
 			L("Giảm tải VRAM, không đụng tới nhân vật", "Lowers VRAM use, characters unaffected") },
 		{ "particles", L("Tắt hạt và hiệu ứng", "Disable particles and effects"),
 			L("Lửa, khói, trail, beam, sparkles", "Fire, smoke, trails, beams, sparkles") },
+		{ "particlesLite", L("Giảm 70% lượng hạt", "Cut particle count by 70%"),
+			L("Giữ hiệu ứng chiêu nhưng bớt dày đặc", "Keeps effects visible but far less dense") },
+		{ "vfxMisc", L("Tắt nổ, khiên và viền sáng", "Disable explosions, shields, highlights"),
+			L("Explosion, ForceField, Highlight", "Explosion, ForceField, Highlight") },
+		{ "lights", L("Tắt đèn", "Disable lights"),
+			L("Tắt PointLight, SpotLight, SurfaceLight; map tối hơn", "Turns off point, spot and surface lights; maps get darker") },
+		{ "billboards", L("Ẩn BillboardGui", "Hide BillboardGui"),
+			L("Ẩn bảng tên, thanh máu, biểu tượng nổi của game", "Hides name tags, health bars and floating icons") },
+		{ "accessories", L("Ẩn phụ kiện người khác", "Hide others' accessories"),
+			L("Mũ, tóc, cánh của người chơi khác; của bạn giữ nguyên", "Hats, hair, wings of other players; yours stay visible") },
 		{ "postfx", L("Tắt hậu kỳ", "Disable post-processing"),
 			L("Bloom, Blur, DOF, SunRays, ColorCorrection", "Bloom, blur, depth of field, sun rays, color correction") },
 	}
@@ -1989,6 +2039,9 @@ do
 	toggle(c, "globalShadows", L("Tắt bóng toàn cục", "Disable global shadows"),
 		L("Tắt toàn bộ bóng đổ động", "Turns off all dynamic shadows"),
 		function(v) osToggle(v, Lighting, "GlobalShadows", false) end)
+	toggle(c, "softShadows", L("Bóng cứng", "Hard shadows"),
+		L("Bỏ làm mịn viền bóng (ShadowSoftness = 0)", "Removes shadow edge smoothing (ShadowSoftness = 0)"),
+		function(v) osToggle(v, Lighting, "ShadowSoftness", 0) end)
 	toggle(c, "envReflect", L("Giảm phản chiếu môi trường", "Reduce environment reflections"),
 		L("Đưa phản chiếu và khuếch tán môi trường về 0", "Sets environment specular and diffuse scale to 0"),
 		function(v)
@@ -2295,7 +2348,7 @@ end)
 
 -- Tự động tối ưu theo FPS + tầm render thích ứng
 task.spawn(function()
-	local order = { "particles", "shadows", "fidelity", "postfx", "textures", "materials" }
+	local order = { "particlesLite", "particles", "vfxMisc", "shadows", "lights", "fidelity", "postfx", "textures", "accessories", "materials" }
 	local low, step = 0, 1
 	while true do
 		task.wait(1)
