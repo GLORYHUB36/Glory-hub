@@ -2739,7 +2739,355 @@ local GOLD = Color3.fromRGB(244, 197, 66)
 local function tweenIO(o, t, props)
 	TweenService:Create(o, TweenInfo.new(t, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut), props):Play()
 end
+-- ===== MASTER INTRO: kiểu edit TikTok =====
 
+local MASTER_MUSIC = "" -- tuỳ chọn: dán "rbxassetid://ID" nhạc vào đây (nhớ chỉnh BPM bên dưới cho khớp)
+local MASTER_BPM = 150  -- 1 beat = 60 / BPM giây; mọi cú cắt đều bám theo beat này
+
+function Intro.playMaster()
+	if Intro.running then return end
+	Intro.running = true
+	UI.introActive = true
+	UI.relayoutDock()
+	UI.setOpen(false)
+	UI.launcher.Visible = false
+
+	local made, skipped, alive = {}, false, true
+	local cam = Workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+	local BEAT = 60 / MASTER_BPM
+	local GOLD = Color3.fromRGB(244, 197, 66)
+	local BLACK, WHITE = Color3.fromRGB(6, 6, 10), Color3.fromRGB(250, 250, 252)
+	local RED, CYAN = Color3.fromRGB(255, 40, 80), Color3.fromRGB(0, 235, 255)
+	local ES = Enum.EasingStyle
+	local rng = Random.new()
+	local name = string.upper((lp.DisplayName ~= "" and lp.DisplayName) or lp.Name)
+	local baseSize = math.clamp(math.floor(vp.Y * 0.16), 48, 150)
+	local barH = math.floor(vp.Y * 0.09)
+
+	local function mk(class, props)
+		local o = new(class, props, Gui)
+		made[#made + 1] = o
+		return o
+	end
+	local function iwait(t)
+		local e = 0
+		while e < t and not skipped do e += task.wait(0.03) end
+	end
+
+	-- ===== nền + sân khấu (stage rung / zoom theo beat) =====
+	local back = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = BLACK, BorderSizePixel = 0, ZIndex = 190 })
+	local stage = mk("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = BLACK, BorderSizePixel = 0, ZIndex = 200, ClipsDescendants = true,
+	})
+	local stageScale = new("UIScale", { Scale = 1 }, stage)
+
+	-- lớp phủ không bị rung: flash, thanh đen điện ảnh, nút bỏ qua
+	local flashF = mk("Frame", {
+		Size = UDim2.fromScale(1, 1), BackgroundColor3 = WHITE, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 300,
+	})
+	local barT = mk("Frame", { Size = UDim2.new(1, 0, 0, 0), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, ZIndex = 250 })
+	local barB = mk("Frame", {
+		AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 0),
+		BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0, ZIndex = 250,
+	})
+	local skipBtn = mk("TextButton", {
+		Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 400, AutoButtonColor = false,
+	})
+	skipBtn.Activated:Connect(function() skipped = true end)
+	local hint = mk("TextLabel", {
+		BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -barH - 8),
+		Size = UDim2.fromOffset(300, 18), Font = Fonts.reg, TextSize = 13, TextColor3 = Color3.fromRGB(150, 150, 165),
+		TextTransparency = 1, ZIndex = 260, Text = tr(L("Chạm hoặc nhấp để bỏ qua", "Tap or click to skip")),
+	})
+	task.delay(1.2, function() if hint.Parent then tween(hint, 0.5, { TextTransparency = 0.3 }) end end)
+
+	-- ===== nhạc (nếu có) =====
+	local music
+	if MASTER_MUSIC ~= "" then
+		pcall(function()
+			music = Instance.new("Sound")
+			music.SoundId = MASTER_MUSIC
+			music.Volume = 1
+			music.Parent = game:GetService("SoundService")
+			music:Play()
+		end)
+	end
+
+	-- ===== công cụ hiệu ứng =====
+	local shakeAmp = 0
+	local shakeConn = RunService.Heartbeat:Connect(function()
+		if shakeAmp > 0.5 and stage.Parent then
+			stage.Position = UDim2.new(0.5, rng:NextNumber(-1, 1) * shakeAmp, 0.5, rng:NextNumber(-1, 1) * shakeAmp)
+			shakeAmp *= 0.86
+		elseif stage.Parent then
+			stage.Position = UDim2.fromScale(0.5, 0.5)
+		end
+	end)
+
+	local function flash(col, a, dur)
+		flashF.BackgroundColor3 = col or WHITE
+		flashF.BackgroundTransparency = a or 0.3
+		tween(flashF, dur or 0.25, { BackgroundTransparency = 1 }, ES.Quad)
+	end
+	local function pulse(a)
+		stageScale.Scale = 1 + a
+		tween(stageScale, BEAT * 0.9, { Scale = 1 }, ES.Quart)
+	end
+	local function hit(shk, pul, col, a)
+		shakeAmp = shk
+		pulse(pul)
+		if col then flash(col, a or 0.7, 0.2) end
+	end
+	local function cut(bg) stage.BackgroundColor3 = bg end
+
+	local function speedLines(n, col)
+		for _ = 1, n do
+			local y = rng:NextNumber()
+			local f = new("Frame", {
+				BackgroundColor3 = col or WHITE, BackgroundTransparency = rng:NextNumber(0.3, 0.7), BorderSizePixel = 0,
+				Size = UDim2.fromOffset(rng:NextInteger(math.floor(vp.X * 0.2), math.floor(vp.X * 0.5)), rng:NextInteger(1, 3)),
+				Position = UDim2.new(-0.4, 0, y, 0), ZIndex = 5,
+			}, stage)
+			local d = rng:NextNumber(0.18, 0.35)
+			tween(f, d, { Position = UDim2.new(1.2, 0, y, 0) }, ES.Linear)
+			task.delay(d + 0.05, function() f:Destroy() end)
+		end
+	end
+
+	local function ring(col, delayT)
+		task.delay(delayT or 0, function()
+			if skipped or not alive or not stage.Parent then return end
+			local r = new("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(40, 40),
+				BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 4,
+			}, stage)
+			new("UICorner", { CornerRadius = UDim.new(0.5, 0) }, r)
+			local st = new("UIStroke", { Color = col, Thickness = 4, Transparency = 0 }, r)
+			local R = math.floor(math.max(vp.X, vp.Y) * 1.1)
+			tween(r, 0.7, { Size = UDim2.fromOffset(R, R) }, ES.Quint)
+			tween(st, 0.7, { Transparency = 1 }, ES.Quad)
+			task.delay(0.8, function() r:Destroy() end)
+		end)
+	end
+
+	local function sparks(n)
+		for _ = 1, n do
+			local s = rng:NextInteger(4, 9)
+			local f = new("Frame", {
+				AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(s, s),
+				BackgroundColor3 = (rng:NextNumber() < 0.5) and GOLD or WHITE, BorderSizePixel = 0, ZIndex = 6,
+				Rotation = rng:NextInteger(0, 90),
+			}, stage)
+			local ang = rng:NextNumber(0, math.pi * 2)
+			local dist = rng:NextNumber(0.2, 0.75) * vp.X * 0.5
+			local d = rng:NextNumber(0.5, 0.9)
+			tween(f, d, {
+				Position = UDim2.new(0.5, math.cos(ang) * dist, 0.5, math.sin(ang) * dist),
+				Rotation = f.Rotation + rng:NextInteger(-200, 200),
+				BackgroundTransparency = 1, Size = UDim2.fromOffset(1, 1),
+			}, ES.Quart)
+			task.delay(d + 0.05, function() f:Destroy() end)
+		end
+	end
+
+	-- ===== chữ slam + tách màu RGB + glitch =====
+	local cur = {}
+	local function clear()
+		for _, o in cur do
+			if o.Parent then o:Destroy() end
+		end
+		cur = {}
+	end
+
+	-- o: size, color, font, rich (RichText cho lớp chính), glitch, from, to, drift (giây), y, noSplit
+	local function slam(text, o)
+		o = o or {}
+		clear()
+		local len = utf8.len(text) or #text
+		local sz = math.min(o.size or baseSize, math.floor(vp.X * 0.92 / (math.max(len, 1) * 0.62)))
+		local holder = new("Frame", {
+			BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, o.y or 0),
+			Size = UDim2.new(1, 0, 0, math.floor(sz * 1.5)), ZIndex = 10, Rotation = rng:NextNumber(-2.5, 2.5),
+		}, stage)
+		cur[#cur + 1] = holder
+		local hs = new("UIScale", { Scale = o.from or 1.6 }, holder)
+
+		local function layer(col, z, txt, rich, alpha)
+			return new("TextLabel", {
+				BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Font = o.font or Enum.Font.GothamBlack,
+				TextSize = sz, TextColor3 = col, Text = txt, RichText = rich or false, TextTransparency = alpha or 0,
+				ZIndex = z, TextWrapped = false,
+			}, holder)
+		end
+		local red, cyan
+		if not o.noSplit then
+			red = layer(RED, 1, text, false, 0.25)
+			cyan = layer(CYAN, 2, text, false, 0.25)
+		end
+		local main = layer(o.color or WHITE, 3, o.rich or text, o.rich ~= nil, 0)
+
+		tween(hs, 0.14, { Scale = o.to or 1 }, ES.Quart)
+		if o.drift then
+			task.delay(0.15, function()
+				if hs.Parent then tween(hs, o.drift, { Scale = (o.to or 1) * 1.08 }, ES.Linear) end
+			end)
+		end
+		if red then
+			task.spawn(function()
+				local amp, t = o.glitch or 16, os.clock()
+				while holder.Parent and os.clock() - t < 0.3 and not skipped do
+					local a = math.floor(amp)
+					local j = rng:NextInteger(-a, a)
+					red.Position = UDim2.fromOffset(-j, rng:NextInteger(-3, 3))
+					cyan.Position = UDim2.fromOffset(j, rng:NextInteger(-3, 3))
+					main.Position = UDim2.fromOffset(rng:NextInteger(-3, 3), 0)
+					amp *= 0.8
+					task.wait(0.04)
+				end
+				if red.Parent then
+					red.Position = UDim2.fromOffset(-3, 0)
+					cyan.Position = UDim2.fromOffset(3, 0)
+					main.Position = UDim2.new()
+				end
+			end)
+		end
+		return holder, sz
+	end
+
+	-- ===== kịch bản theo beat =====
+	local events = {}
+	local function ev(beat, fn) events[#events + 1] = { beat, fn } end
+
+	ev(1, function()
+		cut(BLACK); slam("YOU", { color = WHITE })
+		hit(5, 0.04, WHITE, 0.8)
+	end)
+	ev(2, function()
+		cut(GOLD); slam("NEED", { color = BLACK })
+		hit(8, 0.05, GOLD, 0.6)
+	end)
+	ev(3, function()
+		cut(WHITE); slam("US?", { color = BLACK, size = baseSize * 1.5, glitch = 22 })
+		hit(14, 0.08)
+		speedLines(10, BLACK)
+	end)
+	ev(4, function()
+		cut(BLACK); slam("WELCOME", { color = WHITE, size = baseSize * 0.9 })
+		hit(6, 0.04, WHITE, 0.75)
+	end)
+	ev(5, function()
+		cut(BLACK); slam(name, { color = GOLD, font = Fonts.bold, size = baseSize * 1.1, drift = BEAT * 2 })
+		hit(10, 0.06, GOLD, 0.6)
+		ring(GOLD); sparks(10)
+	end)
+	ev(7, function()
+		cut(BLACK); slam("DEVAN DE GLORY", { color = WHITE, size = baseSize * 0.6 })
+		hit(4, 0.03, WHITE, 0.85)
+	end)
+	ev(8, function()
+		slam("P R E S E N T S", { color = GOLD, size = baseSize * 0.45, font = Fonts.med, glitch = 8 })
+		hit(3, 0.02)
+		speedLines(6, GOLD)
+	end)
+
+	-- strobe tăng tốc (build-up trước drop)
+	local strobe = {
+		{ 9, "GLORY" }, { 9.5, "HUB" }, { 9.9, "GLORY" }, { 10.2, "HUB" },
+		{ 10.45, "GLORY" }, { 10.65, "HUB" }, { 10.8, "GLORY" }, { 10.9, "HUB" },
+	}
+	for i, s in strobe do
+		ev(s[1], function()
+			local dark = (i % 2 == 0)
+			cut(dark and BLACK or WHITE)
+			slam(s[2], { color = dark and WHITE or BLACK, size = baseSize * 1.6, glitch = 10 + i * 2, from = 1.25 })
+			hit(4 + i * 2, 0.03 + i * 0.006)
+		end)
+	end
+
+	-- 0.5 beat im lặng rồi DROP
+	ev(11, function()
+		clear(); cut(BLACK); shakeAmp = 0
+	end)
+	ev(11.5, function()
+		cut(BLACK)
+		local _, sz = slam("GLORY HUB", {
+			size = baseSize * 1.5, font = Enum.Font.GothamBlack, from = 2.2, glitch = 30,
+			rich = '<font color="#F4C542">GLORY</font> HUB', drift = BEAT * 2.5,
+		})
+		hit(26, 0.14, WHITE, 0)
+		ring(GOLD, 0); ring(WHITE, 0.12)
+		sparks(28)
+		speedLines(18, GOLD)
+		local tag = new("TextLabel", {
+			BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, math.floor(sz * 0.8)),
+			Size = UDim2.fromOffset(400, 20), Font = Fonts.med, TextSize = 14, TextColor3 = GOLD,
+			Text = "M A S T E R   E D I T I O N", TextTransparency = 1, ZIndex = 12,
+		}, stage)
+		task.delay(0.35, function() if tag.Parent then tween(tag, 0.4, { TextTransparency = 0 }) end end)
+	end)
+
+	-- cắt cứng sang menu: flash trắng + menu zoom-out
+	local function reveal()
+		Root.Visible = true
+		ScaleObj.Scale = baseScale * 1.3
+		tween(ScaleObj, 0.6, { Scale = baseScale }, ES.Quint)
+		flash(WHITE, 0.05, 0.55)
+		stage.Visible = false
+		back.Visible = false
+		hint.Visible = false
+		tween(barT, 0.4, { Size = UDim2.new(1, 0, 0, 0) })
+		tween(barB, 0.4, { Size = UDim2.new(1, 0, 0, 0) })
+		iwait(0.6)
+	end
+	ev(13.5, reveal)
+
+	-- ===== chạy =====
+	local ok, err = pcall(function()
+		tween(barT, 0.3, { Size = UDim2.new(1, 0, 0, barH) })
+		tween(barB, 0.3, { Size = UDim2.new(1, 0, 0, barH) })
+		local t0 = os.clock()
+		for _, e in events do
+			local target = t0 + e[1] * BEAT
+			while not skipped and os.clock() < target do RunService.Heartbeat:Wait() end
+			if skipped then break end
+			e[2]()
+		end
+	end)
+	if not ok then warn("[Glory Hub] master intro: " .. tostring(err)) end
+
+	-- ===== dọn dẹp: luôn mở menu, kể cả khi bỏ qua hoặc lỗi =====
+	alive = false
+	shakeConn:Disconnect()
+	Root.Visible = true
+	ScaleObj.Scale = baseScale
+	UI.launcher.Visible = false
+	if music then
+		tween(music, 0.5, { Volume = 0 }, ES.Linear)
+		task.delay(0.6, function() music:Destroy() end)
+	end
+	if skipped then
+		flash(WHITE, 0.3, 0.35)
+		task.wait(0.05)
+	end
+	for _, o in made do
+		if o.Parent then o:Destroy() end
+	end
+	Intro.running = false
+	UI.introActive = false
+	UI.relayoutDock()
+	notify("Glory Hub", L("Đã tải xong", "Loaded"))
+end
+
+--[[ SỬA THÊM trong Intro.play (2 dòng): ngay sau dòng
+	if variant ~= "classic" and variant ~= "master" then variant = Config.introMode end
+	thêm:
+	if variant == "master" then return Intro.playMaster() end
+
+	và đưa dòng `Intro.running = true` của Intro.play xuống SAU 2 dòng trên
+	(hiện nó đang nằm trước dòng `if variant ~= ...`), nếu không playMaster sẽ tưởng intro đang chạy và thoát luôn.
+]]
 -- variant: "classic" hoặc "master" (mặc định theo Config.introMode)
 function Intro.play(variant)
 	if Intro.running then return end
